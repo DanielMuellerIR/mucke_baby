@@ -41,7 +41,7 @@ final class ICYMetadataReader {
     var unsupported: ((String) -> Void)?
     var lastAudioAt: Date?
     init() { Self.latest = self }
-    var onTitle: ((String, Date) -> Void)?
+    var onTitle: (@Sendable (String, Date) -> Void)?
     @discardableResult func stop() -> Date? { let end = lastAudioAt; lastAudioAt = nil; return end }
     func start(url: URL, allowAudioOnly: Bool, onStart: @escaping (String?, Date) -> Void,
                onBoundary: @escaping (String, Date) -> Void, onAudioAt: @escaping (Data, Date, TimeInterval) -> Void, onCompletion: @escaping (Date) -> Void, onUnsupportedFormat: ((String) -> Void)? = nil) { unsupported = onUnsupportedFormat; startCount += 1; format = onStart; boundary = onBoundary; audioAt = onAudioAt; completion = onCompletion }

@@ -67,11 +67,9 @@ public struct ThemedSurface: View {
                     }
                 }
 
-            // Stage: eigene Textur wenn vorhanden, sonst Fallback auf window-Textur —
-            // stärkerer Scrim damit der Bühnen-Titeltext klar lesbar bleibt.
+            // Die Bühne nutzt die Fenstertextur mit stärkerem Scrim für den Titel.
             case .stage:
-                let stageTex = theme.stageTexture ?? theme.backgroundTexture
-                if let img = theme.image(stageTex) {
+                if let img = theme.image(theme.backgroundTexture) {
                     // Größen-Geber = baseColor; Textur als Overlay (siehe .window oben). Sonst
                     // bläht das scaledToFill-Image den Stage-Frame auf und die VU-Meter rechnen
                     // mit einer viel zu großen Breite → Nadeln ragen über den Stage-Rand.

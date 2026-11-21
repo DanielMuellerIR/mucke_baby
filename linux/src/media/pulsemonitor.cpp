@@ -10,8 +10,6 @@
 #include <cstring>
 #include <unistd.h>
 namespace Mucke::MediaPrivate {
-namespace {
-}
 class PulseMonitor::Impl {
 public:
     PulseMonitor *owner;

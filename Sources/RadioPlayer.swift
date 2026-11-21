@@ -96,7 +96,7 @@ final class RadioPlayer: ObservableObject {
     private var metadataActivityUptime: TimeInterval = 0
     private var sleepingStationID: UUID?
     private var sleepingPlaybackHeld = false
-    private let observations = PlaybackObservations()
+    private let observations: PlaybackObservations
     private var desiredStation: Station?
 
     var recognitionContext: RecognitionContext? {
@@ -125,10 +125,12 @@ final class RadioPlayer: ObservableObject {
         timeshiftRoot: URL = TimeshiftSegments.defaultRoot,
         makeTimeshiftBuffer: (@Sendable () throws -> TimeshiftSegments)? = nil,
         icy: ICYMetadataReader = ICYMetadataReader(),
+        observations: PlaybackObservations? = nil,
         deliverEvent: @escaping PlayerEventDelivery = deliverPlayerEventOnMain
     ) {
         self.history = history ?? SongHistory()
         self.icy = icy
+        self.observations = observations ?? PlaybackObservations()
         self.deliverEvent = deliverEvent
         self.makeTimeshiftBuffer = makeTimeshiftBuffer ?? { try TimeshiftSegments(root: timeshiftRoot) }
         self.sleepTimer = sleepTimer ?? SleepTimerController()
@@ -141,9 +143,6 @@ final class RadioPlayer: ObservableObject {
         self.metadataReconnect = metadataReconnect ?? PlaybackReconnect()
         let reconnect = self.reconnect
         // codereview-ok: icy/recorder sind app-lebenslange Member mit [weak self]-Closures — kein Retain-Cycle/Leak (2026-07-01)
-        icy.onTitle = { [weak self] title, boundary in
-            MainActor.assumeIsolated { self?.setNowPlaying(title, at: boundary) }
-        }
         recorder.onCaptureState = { [weak self] state in self?.captureStateChanged(state) }
         resetCapture()
         self.sleepTimer.onFadeChange = { [weak self] _ in
@@ -166,8 +165,8 @@ final class RadioPlayer: ObservableObject {
         }
         self.metadataReconnect.onTimeout = { [weak self] in self?.metadataEnded(at: Date()) }
         self.metadataReconnect.onChange = { [weak self] phase in self?.metadataPhaseChanged(phase) }
-        let workspaceNotifications = observations.center
-        observations.tokens = [
+        let workspaceNotifications = self.observations.center
+        self.observations.tokens = [
             workspaceNotifications.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.prepareForSleep() }
             },
@@ -569,6 +568,12 @@ final class RadioPlayer: ObservableObject {
         if !retry, let id = currentStation?.id { metadataReconnect.beginIntent(stationID: id) }
         metadataReconnect.attemptStarted(); metadataActivityUptime = 0
         icy.stop()
+        icy.onTitle = { [weak self, deliverEvent] title, boundary in
+            deliverEvent { [weak self] in
+                guard let self, self.metadataGeneration == ticket else { return }
+                self.setNowPlaying(title, at: boundary)
+            }
+        }
         // Die vorhandene ICY-Verbindung bleibt auch ohne Metadaten erhalten.
         // MP3/AAC schalten nur die Dateisenke; Containerheader erneuern bei Bedarf diesen Reader.
         let recorder = self.recorder

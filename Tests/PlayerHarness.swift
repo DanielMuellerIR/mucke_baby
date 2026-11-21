@@ -8,9 +8,10 @@ struct PlayerHarness {
     }
     @MainActor
     static func waitFor(_ condition: () -> Bool) async {
-        for _ in 0..<500 {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline {
             if condition() { return }
-            try? await Task.sleep(nanoseconds: 1_000_000)
+            try? await Task.sleep(for: .milliseconds(5))
         }
         fatalError("Player-Fixture wurde nicht installiert")
     }
@@ -24,7 +25,7 @@ struct PlayerHarness {
         let defaultSuite = "MuckePlayerFixture-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: defaultSuite)!
         defer { defaults.removePersistentDomain(forName: defaultSuite) }
-        let audioRadio = RadioPlayer(reconnect: PlaybackReconnect(delays: [0.01]), preferences: defaults, deliverEvent: TestEvents.enqueue)
+        let audioRadio = RadioPlayer(reconnect: PlaybackReconnect(delays: [0.01]), preferences: defaults, observations: PlaybackObservations(fixedNetworkAvailability: true), deliverEvent: TestEvents.enqueue)
         let gainA = Station(name: "Quiet correction", url: "https://fixture.invalid/gain-a")
         let gainB = Station(name: "Loud correction", url: "https://fixture.invalid/gain-b")
         var audio = AudioConfiguration()
@@ -56,7 +57,7 @@ struct PlayerHarness {
         check(VLCMediaPlayer.latest.equalizer == nil, "Deaktivierter EQ bleibt im Audiopfad")
         audioRadio.stop()
 
-        let radio = RadioPlayer(reconnect: PlaybackReconnect(delays: []), preferences: defaults, deliverEvent: TestEvents.enqueue)
+        let radio = RadioPlayer(reconnect: PlaybackReconnect(delays: []), preferences: defaults, observations: PlaybackObservations(fixedNetworkAvailability: true), deliverEvent: TestEvents.enqueue)
         radio.play(Station(name: "A", url: "https://fixture.invalid/a"))
         await waitFor { radio.currentStreamURL?.lastPathComponent == "a" }
         check(radio.recognitionContext == nil, "Noch nicht spielender Stream bietet Erkennung an")
@@ -94,12 +95,19 @@ struct PlayerHarness {
 
         let clock = ReconnectClock()
         let retryPolicy = PlaybackReconnect(schedule: clock.schedule)
-        let retryRadio = RadioPlayer(reconnect: retryPolicy, preferences: defaults, deliverEvent: TestEvents.enqueue)
+        let retryRadio = RadioPlayer(reconnect: retryPolicy, preferences: defaults, observations: PlaybackObservations(fixedNetworkAvailability: true), deliverEvent: TestEvents.enqueue)
         let retryStation = Station(name: "Retry", url: "https://fixture.invalid/retry")
         retryRadio.play(retryStation)
         await waitFor { retryRadio.currentStreamURL?.lastPathComponent == "retry" }
         var current = VLCMediaPlayer.latest!
-        ICYMetadataReader.latest.onTitle?("Fixture - Old title", Date())
+        let firstTitle = ICYMetadataReader.latest.onTitle!
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                firstTitle("Fixture - Old title", Date())
+                continuation.resume()
+            }
+        }
+        await drainEvents()
         check(!retryRadio.nowPlayingTitle.isEmpty, "Titelfixture fehlt")
         current.state = .error; current.stateEvent()
         await drainEvents()
@@ -113,14 +121,21 @@ struct PlayerHarness {
         retryRadio.play(retryStation)
         await waitFor { retryRadio.currentStreamURL != nil }
         current = VLCMediaPlayer.latest!
+        let previousDelegate = current.delegate!
+        let previousTitle = ICYMetadataReader.latest.onTitle!
         current.state = .ended; current.stateEvent(); await drainEvents()
         clock.advance(2)
         await waitFor { VLCMediaPlayer.latest !== current && retryRadio.currentStreamURL != nil }
         let restarted = VLCMediaPlayer.latest!
         TestEvents.queue.suspend()
-        current.timeEvent(); current.state = .error; current.stateEvent()
+        let delayedEvent = Notification(name: Notification.Name("previous attempt"), object: current)
+        previousDelegate.mediaPlayerTimeChanged(delayedEvent)
+        current.state = .error
+        previousDelegate.mediaPlayerStateChanged(delayedEvent)
+        previousTitle("Fixture - Delayed title", Date())
         TestEvents.queue.resume(); await drainEvents()
         check(!retryRadio.isPlaying && retryRadio.isLoading, "Alte Generation verändert Wiederverbindung")
+        check(retryRadio.nowPlayingTitle.isEmpty, "Alter ICY-Titel verändert Wiederverbindung")
         restarted.timeEvent(); await waitFor { retryRadio.isPlaying }
         retryRadio.stop()
         let previous = VLCMediaPlayer.latest!
@@ -133,7 +148,7 @@ struct PlayerHarness {
         let suite = "MuckeCaptureFixture-" + UUID().uuidString
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
-        let recordingRadio = RadioPlayer(preferences: preferences, deliverEvent: TestEvents.enqueue)
+        let recordingRadio = RadioPlayer(preferences: preferences, observations: PlaybackObservations(fixedNetworkAvailability: true), deliverEvent: TestEvents.enqueue)
         check(!recordingRadio.recordingRequested, "Aufnahme ist bei neuer Installation an")
         recordingRadio.play(Station(name: "Capture", url: "https://fixture.invalid/capture"))
         await waitFor { recordingRadio.currentStreamURL != nil }
@@ -163,13 +178,14 @@ struct PlayerHarness {
 
         let metadataClock = ReconnectClock()
         let metadataPolicy = PlaybackReconnect(schedule: metadataClock.schedule)
-        let metadataRadio = RadioPlayer(preferences: defaults, metadataReconnect: metadataPolicy, deliverEvent: TestEvents.enqueue)
+        let metadataRadio = RadioPlayer(preferences: defaults, metadataReconnect: metadataPolicy, observations: PlaybackObservations(fixedNetworkAvailability: true), deliverEvent: TestEvents.enqueue)
         let metadataStation = Station(name: "Metadata", url: "https://fixture.invalid/metadata")
         metadataRadio.play(metadataStation); await waitFor { metadataRadio.currentStreamURL != nil }
         let audioPlayer = VLCMediaPlayer.latest!, metadataReader = ICYMetadataReader.latest!
         audioPlayer.timeEvent(); await drainEvents()
         metadataReader.audioAt?(Data([1]), Date(), 100); await drainEvents()
         metadataReader.onTitle?("Fixture - Before loss", Date())
+        await drainEvents()
         let oldCompletion = metadataReader.completion!
         oldCompletion(Date()); await drainEvents()
         check(metadataRadio.isPlaying && metadataRadio.currentStreamURL != nil && metadataRadio.nowPlayingTitle.isEmpty && metadataRadio.metadataStatus != nil,
@@ -202,7 +218,7 @@ struct PlayerHarness {
         let sleepTimer = SleepTimerController(now: { timerNow })
         let timerRetryClock = ReconnectClock()
         let timerRetry = PlaybackReconnect(delays: [2], schedule: timerRetryClock.schedule)
-        let timedRadio = RadioPlayer(reconnect: timerRetry, preferences: preferences, sleepTimer: sleepTimer, deliverEvent: TestEvents.enqueue)
+        let timedRadio = RadioPlayer(reconnect: timerRetry, preferences: preferences, sleepTimer: sleepTimer, observations: PlaybackObservations(fixedNetworkAvailability: true), deliverEvent: TestEvents.enqueue)
         preferences.set(0.4, forKey: "volume"); timedRadio.setVolume(0.4)
         timedRadio.play(metadataStation); await waitFor { timedRadio.currentStreamURL != nil }
         VLCMediaPlayer.latest.timeEvent(); await waitFor { timedRadio.isPlaying }

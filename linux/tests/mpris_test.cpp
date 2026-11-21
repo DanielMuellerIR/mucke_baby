@@ -164,16 +164,21 @@ private slots:
         engine.previewStation({newID(), "Resolved preview", QString("http://127.0.0.1:%1/live").arg(server.serverPort()), {}});
         QTRY_VERIFY(engine.snapshot().state == PlaybackState::Buffering && engine.snapshot().previewActive);
         QTRY_COMPARE(requests, completedRequests + 1);
+        QVERIFY(!engine.snapshot().canGoLive);
         call(bridge, "Stop");
         QTRY_COMPARE(engine.snapshot().state, PlaybackState::Stopped);
-        engine.stopPreview();
-        QTRY_VERIFY(engine.snapshot().state == PlaybackState::Stopped && engine.snapshot().stationID.isEmpty());
+        QVERIFY(engine.snapshot().timeshiftEnabled);
+        QVERIFY(!engine.snapshot().previewActive);
+        QVERIFY(!engine.snapshot().stationID.isEmpty());
+        QVERIFY(!engine.snapshot().canGoLive);
 
         engine.goLive();
         engine.setVolume(41);
         QTRY_COMPARE(engine.snapshot().volume, 41);
         QCOMPARE(engine.snapshot().state, PlaybackState::Stopped);
         QCOMPARE(requests, completedRequests + 1);
+        engine.stopPreview();
+        QTRY_VERIFY(engine.snapshot().state == PlaybackState::Stopped && engine.snapshot().stationID.isEmpty());
         QVERIFY(!engine.snapshot().recordActive);
         QVERIFY(engine.recordings().isEmpty());
         QVERIFY(tracks.isEmpty());

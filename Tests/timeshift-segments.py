@@ -41,7 +41,8 @@ def prepare(root):
     binary.parent.mkdir(parents=True)
     names = common + ["TimeshiftCapture", "TimeshiftSettingsView", "RadioPlayer", "Recorder", "Models", "SongHistory",
         "SongRecognition", "RecognitionModels", "AudioSettings", "SleepTimer", "SleepTimerController",
-        "PlaybackReconnect", "ICYMetadataReader", "PlaylistResolver", "Safety", "Theme"]
+        "PlaybackReconnect", "PlaybackObservations", "PlayerDelegateShim",
+        "ICYMetadataReader", "PlaylistResolver", "Safety", "Theme"]
     subprocess.run([*link, "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
                     *[str(repo / "Sources" / (name + ".swift")) for name in names],
                     str(repo / "Tests/TimeshiftSettingsProbe.swift"), "-o", str(binary)], check=True, timeout=120)

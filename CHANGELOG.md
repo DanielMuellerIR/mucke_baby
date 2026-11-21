@@ -3,6 +3,14 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 1.10.17 — 2026-11-21
+
+- Linux keeps the Live button disabled after a stopped preview and can retry
+  timeshift capture after a manual restart.
+- macOS reports dropped audio even after the ring buffer drains. Metadata
+  from a previous playback session cannot replace the current title.
+- The main window and mini player select the same saved bookmark.
+
 ## 1.10.16 — 2026-11-20
 
 - macOS asks for confirmation before clearing listening history and preserves all recordings.

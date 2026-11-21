@@ -36,7 +36,7 @@ struct PlaybackSnapshot {
     QString recordStatus;
     bool timeshiftEnabled = false, timeshiftAvailable = false, timeshiftPaused = false;
     double bufferSeconds = 0, delaySeconds = 0;
-    bool previewActive = false;
+    bool previewActive = false, canGoLive = false;
     int sleepRemaining = 0;
     QString visualizerStatus, error;
 };

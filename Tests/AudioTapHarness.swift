@@ -114,6 +114,15 @@ enum AudioTapHarness {
         check(resumed.samples.count == 512 && resumed.samples.allSatisfy { $0 == 0 },
               "Neue Erkennung erbt PCM oder Überlauf vor ihrem Beginn")
         check(!tap.reactive && tap.waveform.allSatisfy { $0 == 0 }, "Visualizer mischt Signal über eine PCM-Lücke")
+        check(sendStereoFixture(stereo, to: tap), "Gültiger Block vor der Lücke fehlt")
+        check(tap.reactive && tap.level > 0, "Gültiger Block zeigt kein Signal")
+        let oversized = [Float](repeating: 0, count: (Int(MuckeAudioPCMMaxFrames) + 1) * 2)
+        for _ in 0..<2 {
+            check(!sendStereoFixture(oversized, to: tap), "Zu großer Block wurde angenommen")
+            check(!tap.reactive && tap.level == 0 && tap.waveform.allSatisfy { $0 == 0 },
+                  "Leerer Transport hält das Signal nach einem verworfenen Block")
+        }
+        check(sendStereoFixture(stereo, to: tap) && tap.reactive, "Analyse setzt nach verworfenen Blöcken nicht fort")
         print("AudioTapHarness: OK")
     }
 

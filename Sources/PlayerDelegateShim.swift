@@ -14,11 +14,11 @@ final class PlayerDelegateShim: NSObject, VLCMediaPlayerDelegate {
     // Die Closures bleiben unveraendert, auch wenn ein Ereignis auf Main wartet.
     private let deliverEvent: PlayerEventDelivery
     private let onState: @MainActor @Sendable (VLCMediaPlayerState) -> Void
-    private let onTime: @MainActor @Sendable () -> Void
+    private let onTime: (@MainActor @Sendable () -> Void)?
 
     init(deliverEvent: @escaping PlayerEventDelivery = deliverPlayerEventOnMain,
          onState: @escaping @MainActor @Sendable (VLCMediaPlayerState) -> Void,
-         onTime: @escaping @MainActor @Sendable () -> Void) {
+         onTime: (@MainActor @Sendable () -> Void)? = nil) {
         self.deliverEvent = deliverEvent
         self.onState = onState
         self.onTime = onTime
@@ -36,6 +36,6 @@ final class PlayerDelegateShim: NSObject, VLCMediaPlayerDelegate {
     // Zeit laeuft -> zuverlaessiges "spielt jetzt"-Signal (state bleibt bei
     // Live-Streams oft auf .buffering haengen).
     func mediaPlayerTimeChanged(_ aNotification: Notification) {
-        deliverEvent(onTime)
+        if let onTime { deliverEvent(onTime) }
     }
 }

@@ -19,11 +19,16 @@ QJsonObject validateSettings(QJsonObject patch) {
     if (patch.contains("quickSlots")) {
         require(patch["quickSlots"].isArray() && patch["quickSlots"].toArray().size() == 5,
                 "Exactly five quick slots are required.");
-        for (const auto &value : patch["quickSlots"].toArray())
-            if (!value.isNull()) {
-                require(value.isString(), "Invalid quick slot.");
-                uuid(value.toString());
+        QJsonArray normalized;
+        for (const auto &value : patch["quickSlots"].toArray()) {
+            if (value.isNull()) {
+                normalized.append(QJsonValue(QJsonValue::Null));
+                continue;
             }
+            require(value.isString(), "Invalid quick slot.");
+            normalized.append(QJsonValue(uuid(value.toString())));
+        }
+        patch["quickSlots"] = normalized;
     }
     if (patch.contains("language"))
         require(QStringList{"de", "en", "system"}.contains(patch["language"].toString()),
@@ -40,13 +45,6 @@ QJsonObject validateSettings(QJsonObject patch) {
     if (patch.contains("equalizerPreamp"))
         require(patch["equalizerPreamp"].isDouble() && std::isfinite(patch["equalizerPreamp"].toDouble()),
                 "Invalid equalizer value.");
-    if (patch.contains("quickSlots")) {
-        QJsonArray normalized;
-        for (const auto &value : patch["quickSlots"].toArray())
-            normalized.append(value.isNull() ? QJsonValue(QJsonValue::Null)
-                                             : QJsonValue(uuid(value.toString())));
-        patch["quickSlots"] = normalized;
-    }
     return patch;
 }
 } // namespace

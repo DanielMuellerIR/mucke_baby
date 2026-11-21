@@ -1127,8 +1127,7 @@ class MainWindow::Impl {
         bufferControls->setVisible(buffered || s.previewActive);
         for (auto *control : QList<QWidget *>{back15, forward15, liveButton, delay, bufferStatus})
             control->setVisible(buffered);
-        const bool canGoLive = !s.previewActive && !s.stationID.isEmpty() && (s.timeshiftEnabled || s.timeshiftAvailable);
-        liveButton->setEnabled(canGoLive);
+        liveButton->setEnabled(s.canGoLive);
         recordStatus->setText(s.recordStatus);
         bufferStatus->setText(germanOrEnglish("Puffer ", "Buffer ") + duration(s.bufferSeconds) +
                               germanOrEnglish(" · Verzögerung ", " · Delay ") + duration(s.delaySeconds));
@@ -1153,7 +1152,7 @@ class MainWindow::Impl {
             miniDelay->setEnabled(s.timeshiftAvailable);
             miniBack->setEnabled(back15->isEnabled());
             miniForward->setEnabled(forward15->isEnabled());
-            miniLive->setEnabled(canGoLive);
+            miniLive->setEnabled(s.canGoLive);
             QSignalBlocker sliderBlock(miniDelay), stationBlock(miniStations);
             miniDelay->setMaximum(int(s.bufferSeconds));
             if (!miniDelay->isSliderDown())

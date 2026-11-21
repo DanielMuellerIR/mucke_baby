@@ -82,7 +82,8 @@ import VLCKit
         check(dirs.filter { UUID(uuidString: $0) != nil }.isEmpty, "Stop behält Leserdateien")
         var timerNow = 0.0
         let timed = RadioPlayer(preferences: defaults, metadataReconnect: PlaybackReconnect(delays: [0.01]),
-            sleepTimer: SleepTimerController(now: { timerNow }), timeshiftRoot: root, deliverEvent: TestEvents.enqueue)
+            sleepTimer: SleepTimerController(now: { timerNow }), timeshiftRoot: root,
+            observations: PlaybackObservations(fixedNetworkAvailability: true), deliverEvent: TestEvents.enqueue)
         timed.setTimeshiftRequested(true); timed.play(station)
         await wait { timed.currentStreamURL != nil }
         let timedICY = ICYMetadataReader.latest!

@@ -155,7 +155,7 @@ final class TimeshiftPlayback: ObservableObject {
             if state == .error { self.fail(TimeshiftFailure.invalidAudio, ticket: receptionTicket) }
             else if local, self.phase == .delayed,
                     state == .ended || (state == .stopped && self.position > 0) { self.finishSnapshot() }
-        }, onTime: {})
+        })
         shim = delegate; resources.player = next; next.delegate = delegate
         let media = VLCMedia(url: url)
         media.addOption(local ? ":file-caching=300" : ":network-caching=1500")

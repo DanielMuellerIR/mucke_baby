@@ -51,7 +51,10 @@ import VLCKit
         let stalled = RecordingPreview(startDeadlineNanoseconds: 50_000_000)
         stalled.play(id: a, url: file, volume: 0.2)
         VLCMediaPlayer.latest.timeEvent()
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while stalled.error == nil && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         check(stalled.currentID == nil && stalled.error != nil && VLCMediaPlayer.latest.delegate == nil, "Vorschau ohne Audiofortschritt bleibt aktiv")
         stalled.play(id: a, url: file, volume: 0.2)
         stalled.stop()

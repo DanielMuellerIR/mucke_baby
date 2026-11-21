@@ -553,7 +553,6 @@ QJsonObject LibraryStore::previewImport(QString path) {
         d->previews.clear();
         auto draft = LibraryMerge::prepare(d->library, decodeExchange(readFile(path, 8 * 1024 * 1024)));
         const auto token = newID();
-        d->previews.clear();
         d->previews.insert(token, Impl::Preview{std::move(draft.plan), d->fingerprint()});
         draft.presentation["token"] = token;
         return draft.presentation;

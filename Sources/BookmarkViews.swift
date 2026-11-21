@@ -171,6 +171,13 @@ struct BookmarkLibrary: View {
 
 // Gemeinsame Metadatenquelle für die Herz-Aktion des aktuellen Titels.
 extension RadioPlayer {
+    func songToBookmark(adoption: RecognitionResult?) -> SongEntry? {
+        if let adoption, let station = currentStation {
+            return adoption.song(station: station.name)
+        }
+        return currentSong
+    }
+
     var currentSong: SongEntry? {
         guard let station = currentStation, !nowPlayingTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let receivedAt = timeshiftTransport.timeline.anchor(at: timeshiftTransport.position)?.receivedAt

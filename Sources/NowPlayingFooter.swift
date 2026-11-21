@@ -110,10 +110,7 @@ struct NowPlayingFooter: View {
     }
 
     private var currentDisplaySong: SongEntry? {
-        if let result = recognition.currentAdoption, let station = player.currentStation {
-            return result.song(station: station.name)
-        }
-        return player.currentSong
+        player.songToBookmark(adoption: recognition.currentAdoption)
     }
 
     /// Lautstaerke-Regler im Fuß (neben der Laufzeit). knob-Themes (retro/stack): drehbarer

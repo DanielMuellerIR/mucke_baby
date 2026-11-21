@@ -423,8 +423,17 @@ private final class AudioTapAnalysis {
 
     func drain(_ input: AudioTapInput) {
         for _ in 0..<Int(MuckeAudioPCMSlots) {
+            // Die Drop-Grenze vor dem Lesestand prüfen. Ältere veröffentlichte
+            // Blöcke müssen noch im Ring sichtbar sein.
+            let lastDrop = MuckeAudioPCMLastDrop(input.storage)
             let block = MuckeAudioPCMPeek(input.storage)
-            guard let samples = block.samples else { return }
+            guard let samples = block.samples else {
+                if lastDrop >= nextSequence {
+                    nextSequence = lastDrop &+ 1
+                    resetSignal()
+                }
+                return
+            }
 
             if block.sequence != nextSequence {
                 resetSignal()

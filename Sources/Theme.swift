@@ -130,7 +130,6 @@ struct Theme: Identifiable {
     // Textur-Dateinamen (in Resources/themes/<id>/). nil = keine Textur.
     var backgroundTexture: String? = nil
     var panelTexture: String? = nil
-    var stageTexture: String? = nil
     var accentTexture: String? = nil   // Goldplatte des Stack-Themes
 
     var isConsole: Bool { layout == .console }

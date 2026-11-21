@@ -10,10 +10,19 @@ final class PlaybackObservations {
     private let networkQueue = DispatchQueue(label: "MuckeBaby.network")
     private var monitor: NWPathMonitor?
     private var networkToken = UUID()
+    private let fixedNetworkAvailability: Bool?
+
+    init(fixedNetworkAvailability: Bool? = nil) {
+        self.fixedNetworkAvailability = fixedNetworkAvailability
+    }
 
     func startNetwork(deliverEvent: @escaping PlayerEventDelivery,
                       onChange: @escaping @MainActor @Sendable (Bool) -> Void) {
         stopNetwork()
+        if let fixedNetworkAvailability {
+            onChange(fixedNetworkAvailability)
+            return
+        }
         let token = networkToken
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in

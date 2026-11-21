@@ -103,6 +103,7 @@ public:
     }
     void publish() {
         state.recordActive = recorder.active(); state.recordStatus = recordOverride.isEmpty() ? recorder.status() : recordOverride;
+        state.canGoLive = canGoLive();
         if (onSnapshot) onSnapshot(state);
     }
     void abortReply(QNetworkReply *&reply) {
@@ -721,6 +722,7 @@ public:
     }
     void restartCaptureForTimeshift(bool signalLiveJump = false) {
         ++receptionGeneration;
+        retryScheduled = false;
         resetAACVerification();
         if (shiftReader) shiftReader->cancel();
         abortReply(reader); parser.reset();
@@ -732,9 +734,13 @@ public:
         pendingLiveJump = signalLiveJump; beginHealth();
         setShiftStatus(germanOrEnglish("Timeshift-Puffer wird aufgebaut…", "Building timeshift buffer…")); positionTimer->start(); startReader(resolvedURL);
     }
+    bool canGoLive() const {
+        return !systemSleeping && state.timeshiftEnabled && !state.previewActive && !stationPreview
+            && !station.id.isEmpty() && !resolvedURL.isEmpty();
+    }
     void goLive() {
         if (systemSleeping) { resumeAfterWake = false; return; }
-        if (!state.timeshiftEnabled || state.previewActive || stationPreview || station.id.isEmpty() || resolvedURL.isEmpty()) return;
+        if (!canGoLive()) return;
         if (outputFromBuffer && !state.timeshiftPaused && state.state == PlaybackState::Playing && state.delaySeconds <= 3.5) return;
         if (shiftBuffer && shiftBuffer->view().phase == MediaPrivate::BufferPhase::Ready) {
             if (playBuffer(shiftBuffer->readerLive(), true)) { updateTimeshift(); return; }
