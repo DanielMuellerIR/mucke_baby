@@ -44,6 +44,11 @@ und Vordergrund-App-Status können beeinflussen, ob VLC einen CoreAudio-Ausgang
 öffnet. Wiedergabe-End-to-end über `open` oder Finder starten und Logs gezielt
 auswerten. Automatische Screenshots prüfen Layout und Theme, nicht hörbares Audio.
 
+Für wiederholte oder unbeaufsichtigte CoreAudio-Tests unter macOS den Build vor
+dem Start mit bestehender Bundle-ID und Signieridentität notarisieren und das
+angeheftete Ticket prüfen: Ad-hoc signierte Builds verlieren die vorhandene
+Audiofreigabe (TCC) und lösen neue Systemdialoge aus.
+
 Änderungsabhängige Gates:
 
 - Models/Store: temporäre Persistenzfixtures, Migration und fehlerhafte JSON-

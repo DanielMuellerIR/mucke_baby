@@ -46,6 +46,10 @@ eigener Views implementieren. Gemeinsame Bedienung, Daten und Accessibility
 bleiben in allen Themes gleich; Themes variieren Palette, Typografie, Textur und
 Visualizer.
 
+Bei knapper Fensterbreite müssen Senderliste und Verlauf bedienbar bleiben; der
+Visualizer gibt zuerst Platz ab, nicht die Bedienbereiche. Layoutänderungen immer
+bei normaler und schmaler Fensterbreite prüfen.
+
 ## Audio- und Streaminvarianten
 
 - VLCKit ist die Audio-Engine und deckt MP3, AAC, Ogg, Opus, FLAC und weitere
