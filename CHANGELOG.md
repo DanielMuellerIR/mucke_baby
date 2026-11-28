@@ -3,6 +3,12 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 1.10.18 — 2026-11-28
+
+- macOS joins adjacent listening-history entries with the same title and
+  station across short metadata interruptions, including in saved history.
+  Recording sections keep their own entries for export.
+
 ## 1.10.17 — 2026-11-21
 
 - Linux keeps the Live button disabled after a stopped preview and can retry

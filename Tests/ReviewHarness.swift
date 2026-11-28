@@ -11,6 +11,7 @@ enum ReviewHarness {
         try testRecordingLifecycle()
         try testPersistenceRecovery()
         try testHistorySessionIdentity()
+        try testHistoryContinuity()
         try testHistoryFiltering()
         testURLPolicyAndIdentity()
         testLatestRequestWins()
@@ -48,6 +49,44 @@ enum ReviewHarness {
               "Verlauf übernimmt Sessionbindung nicht")
         let restored = SongHistory(directory: root)
         check(restored.entries == history.entries, "Verlauf verliert persistierte Sessionbindung")
+    }
+
+    @MainActor
+    private static func testHistoryContinuity() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = SongHistory(directory: root)
+        let station = "DLF"
+        let title = "Nachrichten"
+        let sessionID = UUID()
+        let nextSessionID = UUID()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        history.note(station: station, raw: title, at: start, sessionID: sessionID)
+        let firstID = history.entries.first?.id
+        history.note(station: station, raw: "Jingle", at: start.addingTimeInterval(30), sessionID: sessionID)
+        history.note(station: station, raw: title, at: start.addingTimeInterval(33), sessionID: sessionID)
+        history.note(station: station, raw: title, at: start.addingTimeInterval(60), sessionID: nextSessionID)
+        history.closeCurrent(at: start.addingTimeInterval(90))
+        check(history.entries.map(\.sessionID) == [sessionID, nextSessionID],
+              "Nur die Aufnahmegrenze darf den gleichlautenden Titel teilen")
+        check(history.entries.first?.id == firstID && history.entries.first?.start == start &&
+              history.entries.first?.end == start.addingTimeInterval(60), "Der fortgesetzte Titel behält seine Kennung und Startzeit")
+
+        let legacyStart = start.addingTimeInterval(100)
+        let legacy = SongEntry(station: station, raw: title, start: legacyStart, end: legacyStart.addingTimeInterval(25))
+        let continued = SongEntry(station: station, raw: title, start: legacyStart.addingTimeInterval(28),
+                                  end: legacyStart.addingTimeInterval(55))
+        let placeholder = SongEntry(station: station, raw: title, start: legacyStart.addingTimeInterval(55),
+                                    end: legacyStart.addingTimeInterval(80), placeholder: true)
+        let fixture = history.entries + [legacy, continued, placeholder]
+        let file = root.appendingPathComponent("verlauf.json")
+        try JSONEncoder.isoPretty.encode(fixture).write(to: file)
+        var merged = legacy
+        merged.end = continued.end
+        let expected = history.entries + [merged, placeholder]
+        check(SongHistory(directory: root).entries == expected, "Altbestand verliert Zeilen, Aufnahmegrenzen oder Platzhalter")
+        let saved = try JSONDecoder.iso.decode([SongEntry].self, from: Data(contentsOf: file))
+        check(saved == expected, "Zusammengeführte Zeitspanne wurde nicht gespeichert")
     }
 
     private static func testHistoryFiltering() throws {

@@ -67,14 +67,14 @@ final class SongHistory: ObservableObject {
            last.station == station, last.raw == text, last.sessionID == sessionID {
             return  // selber Song laeuft weiter
         }
-        // Offenen Eintrag schliessen. closeCurrent() raeumt dabei alle Fragmente
+        // Offenen Eintrag schliessen und dabei alle Fragmente
         // < 5 s weg — auch einen Mitschnitt-Platzhalter, dessen erster echter Titel
         // quasi sofort kam (bei Titel-Sendern keine 0-Sekunden-"Mitschnitt"-Zeile).
         // Deckte der Platzhalter eine echte titel-lose Luecke (>= 5 s) ab, bleibt er.
-        closeCurrent(at: date)
+        finishCurrent(at: date, pruningBelow: shortImmediate)
         let (artist, title) = SongEntry.split(text)
-        entries.append(SongEntry(station: station, raw: text,
-                                 artist: artist, title: title, start: date, sessionID: sessionID))
+        let entry = SongEntry(station: station, raw: text, artist: artist, title: title, start: date, sessionID: sessionID)
+        appendOrExtend(entry, in: &entries)
         if entries.count > maxEntries { entries.removeFirst(entries.count - maxEntries) }
         save()
     }
@@ -86,7 +86,7 @@ final class SongHistory: ObservableObject {
     // Recorder-Clip-Start, damit der Export-Offset stimmt. Kommt spaeter ein echter
     // Titel, schliesst `note()` den Platzhalter und legt normale Eintraege zusaetzlich an.
     func beginSession(station: String, at date: Date = Date(), sessionID: UUID? = nil) {
-        closeCurrent(at: date)
+        finishCurrent(at: date, pruningBelow: shortImmediate)
         entries.append(SongEntry(station: station, raw: "Mitschnitt", start: date, placeholder: true, sessionID: sessionID))
         if entries.count > maxEntries { entries.removeFirst(entries.count - maxEntries) }
         save()
@@ -96,12 +96,18 @@ final class SongHistory: ObservableObject {
     // anschliessend alle geschlossenen Fragmente < 5 s entfernen ("sofort nach Ende
     // des Mitschnitts"). Laufende (offene) Eintraege bleiben unangetastet.
     func closeCurrent(at date: Date = Date()) {
+        if finishCurrent(at: date, pruningBelow: shortImmediate) { save() }
+    }
+
+    @discardableResult
+    private func finishCurrent(at date: Date, pruningBelow maxSeconds: TimeInterval) -> Bool {
         var changed = false
         if let i = entries.indices.last, entries[i].end == nil {
-            entries[i].end = date; changed = true
+            entries[i].end = date
+            changed = true
         }
-        if removeShort(shortImmediate) { changed = true }
-        if changed { save() }
+        if removeShort(maxSeconds) { changed = true }
+        return changed
     }
 
     // Bei Start UND Beenden aufrufen: alle geschlossenen Eintraege < 20 s entfernen
@@ -112,14 +118,38 @@ final class SongHistory: ObservableObject {
 
     // Geschlossene Eintraege kuerzer als `maxSeconds` aus der Liste werfen.
     // Offene (laufende) Eintraege nie. Gibt zurueck, ob etwas entfernt wurde.
-    @discardableResult
     private func removeShort(_ maxSeconds: TimeInterval) -> Bool {
         let before = entries.count
         entries.removeAll { e in
             guard let end = e.end else { return false }   // laufenden Eintrag behalten
             return end.timeIntervalSince(e.start) < maxSeconds
         }
-        return entries.count != before
+        guard entries.count != before else { return false }
+        mergeAdjacentEntries()
+        return true
+    }
+
+    private func appendOrExtend(_ entry: SongEntry, in history: inout [SongEntry]) {
+        if let last = history.last, let end = last.end, last.station == entry.station, last.raw == entry.raw,
+           last.sessionID == entry.sessionID, last.recognition == entry.recognition,
+           !last.isPlaceholder, !entry.isPlaceholder,
+           (end...end.addingTimeInterval(shortLaunchQuit)).contains(entry.start) {
+            // Die Lücke kann von einem entfernten kurzen Titelfragment stammen.
+            // Ein Export muss innerhalb desselben Aufnahmeabschnitts bleiben.
+            history[history.count - 1].end = entry.end
+        } else {
+            history.append(entry)
+        }
+    }
+
+    @discardableResult
+    private func mergeAdjacentEntries() -> Bool {
+        var merged: [SongEntry] = []
+        merged.reserveCapacity(entries.count)
+        for entry in entries { appendOrExtend(entry, in: &merged) }
+        guard merged.count < entries.count else { return false }
+        entries = merged
+        return true
     }
 
     func clear() {
@@ -145,9 +175,9 @@ final class SongHistory: ObservableObject {
         }
         // Beim Start war evtl. ein Eintrag noch offen -> schliessen, damit kein
         // ueber Tage "laufender" Song stehen bleibt.
-        closeCurrent()
-        // Beim Start kurze Fragmente (< 20 s) wegputzen — inkl. Altbestand.
-        pruneOnLaunchOrQuit()
+        let merged = mergeAdjacentEntries()
+        let closedOrPruned = finishCurrent(at: Date(), pruningBelow: shortLaunchQuit)
+        if merged || closedOrPruned { save() }
     }
 
     private func save() {
