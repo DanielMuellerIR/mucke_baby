@@ -44,7 +44,21 @@ final class ICYMetadataReader {
     var onTitle: (@Sendable (String, Date) -> Void)?
     @discardableResult func stop() -> Date? { let end = lastAudioAt; lastAudioAt = nil; return end }
     func start(url: URL, allowAudioOnly: Bool, onStart: @escaping (String?, Date) -> Void,
-               onBoundary: @escaping (String, Date) -> Void, onAudioAt: @escaping (Data, Date, TimeInterval) -> Void, onCompletion: @escaping (Date) -> Void, onUnsupportedFormat: ((String) -> Void)? = nil) { unsupported = onUnsupportedFormat; startCount += 1; format = onStart; boundary = onBoundary; audioAt = onAudioAt; completion = onCompletion }
+               onBoundary: @escaping (String, Date) -> Void,
+               onAudioAt: @escaping (Data, Date, TimeInterval) -> Void,
+               onCompletion: @escaping (Date) -> Void,
+               onTitleCompletion: @escaping (Date) -> Void,
+               onUnsupportedFormat: ((String) -> Void)? = nil) {
+        unsupported = onUnsupportedFormat
+        startCount += 1
+        format = onStart
+        boundary = onBoundary
+        audioAt = onAudioAt
+        completion = { date in
+            onCompletion(date)
+            onTitleCompletion(date)
+        }
+    }
 }
 enum TestEvents {
     static let queue = DispatchQueue(label: "fixture.events", target: .main)

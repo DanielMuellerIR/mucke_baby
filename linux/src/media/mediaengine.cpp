@@ -391,7 +391,7 @@ public:
             return;
         }
         static const int delays[] = {2000, 5000, 15000};
-        const int delay = delays[retryCount++];
+        const int delay = delays[retryCount];
         retryScheduled = true;
         state.state = PlaybackState::Buffering;
         state.error = germanOrEnglish("Verbindung wird wiederhergestellt…", "Reconnecting…");
@@ -401,6 +401,7 @@ public:
             if (current != receptionGeneration || !retryScheduled)
                 return;
             retryScheduled = false;
+            ++retryCount;
             ++receptionGeneration;
             sessionID = uniqueID();
             resolve(QUrl(station.url), 0);

@@ -3,6 +3,14 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 1.10.19 — 2026-11-29
+
+- macOS preserves the last title received before a stream connection ends. Listening
+  history follows resumed titles after short interruptions and keeps different
+  recording clips separate.
+- Linux counts a reconnect attempt once it starts, so a timer cancelled by
+  switching back to Live leaves that attempt available.
+
 ## 1.10.18 — 2026-11-28
 
 - macOS joins adjacent listening-history entries with the same title and

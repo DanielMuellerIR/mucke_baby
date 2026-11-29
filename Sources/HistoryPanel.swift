@@ -338,9 +338,10 @@ struct HistoryPanel: View {
             }
             .onChange(of: history.entries) { old, entries in
                 var followedID: UUID?
+                let previous = visible.last.flatMap { latest in old.first { $0.id == latest.id } }
                 if !selectingMultiple, let latest = visible.last,
                    latest.id == entries.last?.id,
-                   !old.contains(where: { $0.id == latest.id }),
+                   previous == nil || (previous?.end != nil && latest.end == nil),
                    selection == nil || selection == old.last?.id {
                     selection = latest.id
                     followedID = latest.id

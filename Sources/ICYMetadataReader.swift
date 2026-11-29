@@ -25,6 +25,7 @@ final class ICYMetadataReader: NSObject, URLSessionDataDelegate, @unchecked Send
     private var onAudio: (@Sendable (Data) -> Void)?
     private var onAudioAt: (@Sendable (Data, Date, TimeInterval) -> Void)?
     private var onCompletion: (@Sendable (Date) -> Void)?
+    private var onTitleCompletion: (@Sendable (Date) -> Void)?
     private var onUnsupportedFormat: (@Sendable (String) -> Void)?
     private var contentType: String?
     private var lastAudioAt: Date?
@@ -72,6 +73,7 @@ final class ICYMetadataReader: NSObject, URLSessionDataDelegate, @unchecked Send
                onAudio: (@Sendable (Data) -> Void)? = nil,
                onAudioAt: (@Sendable (Data, Date, TimeInterval) -> Void)? = nil,
                onCompletion: (@Sendable (Date) -> Void)? = nil,
+               onTitleCompletion: (@Sendable (Date) -> Void)? = nil,
                onUnsupportedFormat: (@Sendable (String) -> Void)? = nil) {
         q.sync {
             stopOnQueue()
@@ -88,6 +90,7 @@ final class ICYMetadataReader: NSObject, URLSessionDataDelegate, @unchecked Send
             self.onAudio = onAudio
             self.onAudioAt = onAudioAt
             self.onCompletion = onCompletion
+            self.onTitleCompletion = onTitleCompletion
             self.onUnsupportedFormat = onUnsupportedFormat
             task.resume()
         }
@@ -111,6 +114,7 @@ final class ICYMetadataReader: NSObject, URLSessionDataDelegate, @unchecked Send
         onAudioAt = nil
         onBoundary = nil
         onCompletion = nil
+        onTitleCompletion = nil
         onUnsupportedFormat = nil
         contentType = nil
         lastAudioAt = nil
@@ -247,7 +251,7 @@ final class ICYMetadataReader: NSObject, URLSessionDataDelegate, @unchecked Send
     private func rejectHLS() {
         rejectedAudio = true; checkedAudioPrefix = true
         audioPrefix.removeAll(); prefixReceipt = nil
-        onStart = nil; onAudio = nil; onAudioAt = nil; onBoundary = nil; onCompletion = nil
+        onStart = nil; onAudio = nil; onAudioAt = nil; onBoundary = nil; onCompletion = nil; onTitleCompletion = nil
         onUnsupportedFormat?(StreamCapturePolicy.hlsContentType)
     }
 
@@ -256,9 +260,17 @@ final class ICYMetadataReader: NSObject, URLSessionDataDelegate, @unchecked Send
             guard self.parserTask === task else { return }
             // Hinter den letzten Audio-Bytes einreihen. Ein Timeout nach dem
             // letzten Byte darf keine zusätzliche aufgenommene Zeit erfinden.
-            self.onCompletion?(self.lastAudioAt ?? Date())
+            let date = self.lastAudioAt ?? Date()
+            self.onCompletion?(date)
+            if let completion = self.onTitleCompletion {
+                let streamGeneration = self.generation
+                self.titleQueue.async {
+                    if self.q.sync(execute: { self.generation == streamGeneration }) { completion(date) }
+                }
+            }
             self.parserTask = nil
             self.onStart = nil; self.onAudio = nil; self.onAudioAt = nil; self.onBoundary = nil; self.onCompletion = nil
+            self.onTitleCompletion = nil
             self.onUnsupportedFormat = nil
         }
         // Stream zu Ende / Fehler / Timeout -> die GERADE beendete Session freigeben

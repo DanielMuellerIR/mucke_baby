@@ -78,12 +78,19 @@ enum ReviewHarness {
                                   end: legacyStart.addingTimeInterval(55))
         let placeholder = SongEntry(station: station, raw: title, start: legacyStart.addingTimeInterval(55),
                                     end: legacyStart.addingTimeInterval(80), placeholder: true)
-        let fixture = history.entries + [legacy, continued, placeholder]
+        let shortSession = UUID()
+        let shortStart = legacyStart.addingTimeInterval(100)
+        var first = SongEntry(station: station, raw: title, start: shortStart,
+                              end: shortStart.addingTimeInterval(30), sessionID: shortSession)
+        let jingle = SongEntry(station: station, raw: "Jingle", start: shortStart.addingTimeInterval(30),
+                               end: shortStart.addingTimeInterval(40), sessionID: shortSession)
+        let reprise = SongEntry(station: station, raw: title, start: shortStart.addingTimeInterval(40),
+                                end: shortStart.addingTimeInterval(50), sessionID: shortSession)
+        let fixture = history.entries + [legacy, continued, placeholder, first, jingle, reprise]
         let file = root.appendingPathComponent("verlauf.json")
         try JSONEncoder.isoPretty.encode(fixture).write(to: file)
-        var merged = legacy
-        merged.end = continued.end
-        let expected = history.entries + [merged, placeholder]
+        first.end = reprise.end
+        let expected = history.entries + [legacy, continued, placeholder, first]
         check(SongHistory(directory: root).entries == expected, "Altbestand verliert Zeilen, Aufnahmegrenzen oder Platzhalter")
         let saved = try JSONDecoder.iso.decode([SongEntry].self, from: Data(contentsOf: file))
         check(saved == expected, "Zusammengeführte Zeitspanne wurde nicht gespeichert")

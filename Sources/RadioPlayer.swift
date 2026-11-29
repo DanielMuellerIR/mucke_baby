@@ -89,6 +89,7 @@ final class RadioPlayer: ObservableObject {
     private var requests = LatestRequestGeneration()
     private var installedGeneration: UInt64 = 0
     private var recordingSessionID = UUID()
+    private var historySessionID = UUID()
     private let reconnect: PlaybackReconnect
     @Published private(set) var metadataStatus: String?
     private let metadataReconnect: PlaybackReconnect
@@ -391,6 +392,7 @@ final class RadioPlayer: ObservableObject {
             // Grenze gehört noch zum alten Abschnitt; erst danach ICY erneuern.
             history.closeCurrent(at: rollover.receivedAt)
             recordingSegmentID = nil
+            historySessionID = UUID()
             setNowPlaying(rollover.title, at: rollover.receivedAt)
         }
         if state.phase == .needsStreamHeader, recordingRequested, state.streamID == recordingSessionID,
@@ -408,9 +410,10 @@ final class RadioPlayer: ObservableObject {
             else { history.note(station: station.name, raw: receivedTitle, at: date, sessionID: id) }
         } else if state.phase != .recording, recordingSegmentID != nil {
             recordingSegmentID = nil
+            historySessionID = UUID()
             history.closeCurrent()
             if currentStreamURL != nil, let station = currentStation, !receivedTitle.isEmpty {
-                history.note(station: station.name, raw: receivedTitle, sessionID: recordingSessionID)
+                history.note(station: station.name, raw: receivedTitle, sessionID: historySessionID)
             }
         }
     }
@@ -478,6 +481,7 @@ final class RadioPlayer: ObservableObject {
         resolveTask = nil
         let generation = requests.begin()
         recordingSessionID = UUID()
+        historySessionID = UUID()
 
         currentStation = station
         currentStreamURL = nil      // Wechselfenster: alte Stream-URL sofort nullen
@@ -603,13 +607,15 @@ final class RadioPlayer: ObservableObject {
                       timeshift.append(data, at: date, session: streamID)
                       deliverEvent { [weak self] in self?.metadataActivity(ticket: ticket, uptime: uptime) }
                   },
-                  onCompletion: { [weak self, deliverEvent] date in
+                  onCompletion: { date in
+                      recorder.finishCapture(streamID: streamID, at: date)
+                      timeshift.end(streamID)
+                  },
+                  onTitleCompletion: { [weak self, deliverEvent] date in
                       deliverEvent { [weak self] in
                           guard let self, self.metadataGeneration == ticket else { return }
                           self.metadataEnded(at: date)
                       }
-                      recorder.finishCapture(streamID: streamID, at: date)
-                      timeshift.end(streamID)
                   }, onUnsupportedFormat: { [weak self, deliverEvent] _ in
                       deliverEvent { [weak self] in self?.hlsCaptureUnavailable(ticket: ticket, streamID: streamID) }
                   })
@@ -654,6 +660,10 @@ final class RadioPlayer: ObservableObject {
         timeshift.end()
         if wasLocal { expireTimeshift() }
         recorder.finishCapture(streamID: recordingSessionID, at: endedAt)
+        if recordingSegmentID != nil {
+            recordingSegmentID = nil
+            historySessionID = UUID()
+        }
         history.closeCurrent(at: endedAt); nowPlayingTitle = ""
         metadataReconnect.failed()
     }
@@ -813,7 +823,7 @@ final class RadioPlayer: ObservableObject {
         if changed, timeshiftReader == nil, !timeshiftTransport.holdsPlayback { nowPlayingTitle = t }
         // Beim Rollover kann der Titel schon angekommen sein, seine Zuordnung
         // zum geschlossenen Aufnahmeabschnitt muss trotzdem wechseln.
-        if let st = currentStation { history.note(station: st.name, raw: t, at: boundary, sessionID: recordingSegmentID ?? recordingSessionID) }
+        if let st = currentStation { history.note(station: st.name, raw: t, at: boundary, sessionID: recordingSegmentID ?? historySessionID) }
         if changed { log.notice("nowplaying \(t, privacy: .public)") }
     }
 }
