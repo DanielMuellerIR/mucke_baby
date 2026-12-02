@@ -3,12 +3,12 @@
 #include "data/catalogservice.h"
 #include "media/mediaengine.h"
 #include "ui/mainwindow.h"
+#include "integration/cli.h"
 #include "integration/mpris.h"
 #include "integration/sleepmonitor.h"
 #include "version.h"
 #include <QApplication>
 #include <QCommandLineParser>
-#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -20,6 +20,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
+#include <QPointer>
 #include <QMenu>
 #include <QMessageBox>
 #include <QSaveFile>
@@ -31,7 +32,6 @@
 #include <QLibraryInfo>
 #include <cstdio>
 #include <memory>
-#include <unistd.h>
 
 using namespace Mucke;
 namespace {
@@ -69,6 +69,7 @@ public:
 };
 }
 int main(int argc,char **argv) {
+    if (argc > 1 && argv[1][0] != '-') return runCLI(argc, argv);
     QApplication app(argc,argv);
     QCoreApplication::setApplicationName(QStringLiteral("MuckeBaby"));
     QCoreApplication::setOrganizationName(QStringLiteral("MuckeBaby"));
@@ -79,7 +80,8 @@ int main(int argc,char **argv) {
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon.png")));
     qRegisterMetaType<Station>();qRegisterMetaType<QVector<Station>>();qRegisterMetaType<Track>();qRegisterMetaType<PlaybackSnapshot>();
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("Mucke, Baby! — Linux internet radio"));
+    parser.setApplicationDescription(QStringLiteral("Mucke, Baby! — Linux internet radio\n"
+        "Control a running app: find --name QUERY, find --group QUERY, play STATION_ID, current-title"));
     parser.addHelpOption();parser.addVersionOption();
     parser.addOption({"data-dir","Separate application data directory","directory"});
     parser.addOption({"recordings-dir","Recording directory (default: Music/MuckeBaby/Aufnahmen)","directory"});
@@ -104,7 +106,7 @@ int main(int argc,char **argv) {
     if(music.isEmpty()) music=QDir::homePath()+QStringLiteral("/Music");
     const QString recordingsDir=QDir::cleanPath(parser.isSet("recordings-dir")?QFileInfo(parser.value("recordings-dir")).absoluteFilePath():music+QStringLiteral("/MuckeBaby/Aufnahmen"));
     if(!QDir().mkpath(dataDir)||!QDir().mkpath(cacheDir)) {std::fprintf(stderr,"Cannot create application directories\n");return 1;}
-    const QString serverName=QStringLiteral("mucke-baby-%1-%2").arg(getuid()).arg(QString::fromLatin1(QCryptographicHash::hash(dataDir.toUtf8(),QCryptographicHash::Sha256).toHex().left(20)));
+    const QString serverName=controlSocketName(dataDir);
     QJsonObject command;
     if(parser.isSet("play")) command.insert("play",parser.value("play"));
     if(parser.isSet("stop")) command.insert("stop",true);
@@ -230,8 +232,24 @@ int main(int argc,char **argv) {
                 if(buffer->size()>8192){socket->disconnectFromServer();return;}
                 if(!buffer->contains('\n'))return;
                 const auto document=QJsonDocument::fromJson(buffer->left(buffer->indexOf('\n')));
-                if(document.isObject())execute(document.object());
-                socket->write(QJsonDocument(statusObject(engine,store)).toJson(QJsonDocument::Compact)+'\n');socket->flush();socket->disconnectFromServer();
+                const auto request = document.object();
+                const bool cli = request.contains("cli");
+                auto reply = [socket = QPointer<QLocalSocket>(socket), cli](QJsonObject response) {
+                    if (!socket || socket->state() != QLocalSocket::ConnectedState) return;
+                    if (cli) response.insert("cli", 1);
+                    auto bytes = QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n';
+                    if (cli && bytes.size() > cliReplyLimit) bytes = "{\"cli\":1,\"error\":\"result_too_large\"}\n";
+                    socket->write(bytes);
+                    socket->flush();
+                    socket->disconnectFromServer();
+                };
+                if (cli) {
+                    socket->disconnect(SIGNAL(readyRead()), &app, nullptr);
+                    executeCLI(request, store, engine, std::move(reply));
+                } else {
+                    if(document.isObject())execute(request);
+                    reply(statusObject(engine,store));
+                }
             };
             QObject::connect(socket,&QLocalSocket::readyRead,&app,read);
             QObject::connect(socket,&QLocalSocket::disconnected,socket,&QObject::deleteLater);

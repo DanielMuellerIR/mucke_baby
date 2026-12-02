@@ -100,7 +100,8 @@ run_harness library-exchange-harness "${store_sources[@]}" Sources/ExchangeMerge
 run_harness fixture-tone-harness Tests/FixtureTone.swift Tests/FixtureToneHarness.swift
 
 run_harness radio-commands-harness Sources/Safety.swift "${history_sources[@]}" "${recorder_sources[@]}" \
-  Sources/HistoryFilter.swift Sources/RadioCommands.swift Tests/RadioCommandsHarness.swift
+  Sources/HistoryFilter.swift Sources/RadioCommands.swift Sources/StationSelection.swift \
+  Sources/CLIProtocol.swift Sources/CLICommands.swift Sources/CLIMessageServer.swift Tests/RadioCommandsHarness.swift
 
 run_harness export-queue-harness "${export_sources[@]}" Sources/ExportQueue.swift \
   Tests/ExportQueueHarness.swift

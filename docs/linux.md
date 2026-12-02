@@ -224,7 +224,11 @@ Audioausgang des Desktops. Zusätzliche Testwerkzeuge sind unter anderem
 `pulseaudio`, `pulseaudio-utils`, `dbus-x11` und `ffmpeg`. Das MPRIS-Regressionstestziel
 benötigt `dbus-run-session`, das beispielsweise das Paket `dbus-daemon` bereitstellt.
 
-Die laufende App lässt sich aus derselben Benutzersitzung steuern:
+Die laufende App lässt sich aus derselben Benutzersitzung steuern. Die
+[plattformübergreifende CLI](cli.md) sucht Sender nach Name oder Gruppe,
+startet gespeicherte Sender per ID und liefert den aktuellen Titel als JSON.
+
+Zusätzliche Linux-Optionen für Diagnose und Bedienung:
 
 ```bash
 mucke-baby --status

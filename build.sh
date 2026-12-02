@@ -101,6 +101,10 @@ swiftc -O -whole-module-optimization -parse-as-library -strict-concurrency=compl
   Sources/*.swift \
   -o "$APPDIR/Contents/MacOS/$EXE"
 
+swiftc -O -strict-concurrency=complete -file-prefix-map "$PWD"=. \
+  -target "$TARGET" -sdk "$SDK" -module-cache-path "$MODULE_CACHE" \
+  Sources/CLIProtocol.swift CLI/main.swift -o "$APPDIR/Contents/MacOS/mucke-baby"
+
 python3 - "$BUILD" <<'PYMETA'
 from pathlib import Path
 import sys
@@ -201,6 +205,7 @@ if security find-identity -v -p codesigning 2>/dev/null | grep -q "$DEVID"; then
   codesign --force --options runtime --sign "$DEVID" "$SPARKLE_FW/Versions/B/Updater.app" >/dev/null
   codesign --force --options runtime --sign "$DEVID" "$SPARKLE_FW" >/dev/null
   codesign --force --options runtime --sign "$DEVID" "$APPDIR/Contents/Frameworks/VLCKit.framework" >/dev/null
+  codesign --force --options runtime --sign "$DEVID" "$APPDIR/Contents/MacOS/mucke-baby" >/dev/null
   codesign --force --options runtime --sign "$DEVID" "$APPDIR" >/dev/null
 else
   codesign --force --preserve-metadata=entitlements --sign - "$SPARKLE_FW/Versions/B/XPCServices/Downloader.xpc" >/dev/null
@@ -209,6 +214,7 @@ else
   codesign --force --sign - "$SPARKLE_FW/Versions/B/Updater.app" >/dev/null
   codesign --force --sign - "$SPARKLE_FW" >/dev/null
   codesign --force --sign - "$APPDIR/Contents/Frameworks/VLCKit.framework" >/dev/null
+  codesign --force --sign - "$APPDIR/Contents/MacOS/mucke-baby" >/dev/null
   codesign --force --sign - "$APPDIR" >/dev/null
 fi
 

@@ -35,6 +35,15 @@ The following screenshots show the macOS application. The Linux screenshot above
 | **GuitarAmp** | **Danish** | **Black MIDI** |
 | ![GuitarAmp](assets/screenshots/guitaramp.png) | ![Danish](assets/screenshots/danish.png) | ![Black MIDI](assets/screenshots/midi.png) |
 
+## Control from the command line
+
+With version 1.10.20 or later running, search for a saved station with
+`mucke-baby find --name 'Jazz'` or `mucke-baby find --group 'Late Night'`.
+Use `mucke-baby play STATION_ID` to start it and `mucke-baby current-title`
+to request the title. On macOS, use `Contents/MacOS/mucke-baby` inside the app
+bundle. See the [command-line reference](docs/cli.md) for JSON fields and exit
+statuses.
+
 ## Run it on macOS (CLI / headless‑friendly)
 
 No Xcode project — the app is compiled with `swiftc` into a `.app` bundle. Xcode with its App Intents metadata tools is required. The build runs through shell scripts.

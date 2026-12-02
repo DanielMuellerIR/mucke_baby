@@ -206,6 +206,14 @@ public:
     void play(Station value) {
         startStation(std::move(value), false);
     }
+    bool playWithoutRecording(Station value) {
+        const bool active = state.state == PlaybackState::Resolving || state.state == PlaybackState::Buffering ||
+                            state.state == PlaybackState::Playing || state.state == PlaybackState::Paused;
+        if (active && !state.previewActive && station.id == value.id && station.url == normalizedStreamURL(value.url)) return true;
+        if (state.recordRequested) return false;
+        play(std::move(value));
+        return true;
+    }
     void previewStation(Station value) {
         startStation(std::move(value), true);
     }
@@ -1071,6 +1079,12 @@ PlaybackSnapshot MediaEngine::snapshot() const { return d->snapshot; }
 QVector<Recording> MediaEngine::recordings() const { return d->recordings; }
 QString MediaEngine::recordingsDirectory() const { return d->directory; }
 void MediaEngine::play(Station value) { d->enqueue([value](auto &w) { w.play(value); }); }
+void MediaEngine::playWithoutRecording(Station value, std::function<void(bool)> completion) {
+    d->enqueue([this, value = std::move(value), completion = std::move(completion)](auto &worker) {
+        const bool accepted = worker.playWithoutRecording(value);
+        QMetaObject::invokeMethod(this, [completion, accepted] { completion(accepted); }, Qt::QueuedConnection);
+    });
+}
 void MediaEngine::previewStation(Station value) { d->enqueue([value](auto &w) { w.previewStation(value); }); }
 void MediaEngine::stop() { d->enqueue([](auto &w) { w.stop(); }); }
 void MediaEngine::togglePause() { d->enqueue([](auto &w) { w.togglePause(); }); }

@@ -2,6 +2,7 @@
 #include "../types.h"
 #include <QJsonObject>
 #include <QObject>
+#include <functional>
 #include <memory>
 namespace Mucke {
 class MediaEngine : public QObject {
@@ -13,6 +14,7 @@ public:
     QVector<Recording> recordings() const;
     QString recordingsDirectory() const;
     void play(Station);
+    void playWithoutRecording(Station, std::function<void(bool)>);
     void previewStation(Station);
     void stop();
     void togglePause();

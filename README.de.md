@@ -35,6 +35,15 @@ Die folgenden Bilder zeigen die macOS-App. Das Linux-Bild oben zeigt die native 
 | **GuitarAmp** | **Danish** | **Black MIDI** |
 | ![GuitarAmp](assets/screenshots/guitaramp.png) | ![Danish](assets/screenshots/danish.png) | ![Black MIDI](assets/screenshots/midi.png) |
 
+## Steuerung über die Kommandozeile
+
+Bei laufender Desktop-App ab Version 1.10.20 durchsuchen
+`mucke-baby find --name 'Jazz'` und `mucke-baby find --group 'Nachtsender'` die
+Senderliste. `mucke-baby play STATION_ID` startet einen gespeicherten Sender,
+`mucke-baby current-title` fragt den aktuellen Titel ab. Unter macOS liegt das
+Programm im App-Bundle unter `Contents/MacOS/mucke-baby`. JSON-Felder und Exitcodes
+stehen in der [Kommandozeilenreferenz](docs/cli.md).
+
 ## Unter macOS starten (Kommandozeile / headless-tauglich)
 
 Kein Xcode-Projekt — die App wird mit `swiftc` zu einem `.app`-Bundle kompiliert. Erforderlich ist Xcode mit den Werkzeugen für App-Intents-Metadaten. Der Build läuft über Shell-Skripte.

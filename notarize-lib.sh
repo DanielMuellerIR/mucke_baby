@@ -80,6 +80,8 @@ sign_app_chain() {
     echo "==> Signiere VLCKit.framework"
     codesign --force --options runtime --timestamp --sign "$NOTARY_IDENTITY" "$vlckit_fw"
 
+    codesign --force --options runtime --timestamp --sign "$NOTARY_IDENTITY" "$app/Contents/MacOS/mucke-baby"
+
     echo "==> Signiere App-Bundle"
     codesign --force --options runtime --timestamp --sign "$NOTARY_IDENTITY" "$app"
 

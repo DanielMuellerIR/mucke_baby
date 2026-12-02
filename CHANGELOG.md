@@ -3,6 +3,11 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 1.10.20 — 2026-12-02
+
+- macOS and Linux can search saved stations by name or group, play a saved station
+  by ID, and return the current title through a shared CLI.
+
 ## 1.10.19 — 2026-11-29
 
 - macOS preserves the last title received before a stream connection ends. Listening

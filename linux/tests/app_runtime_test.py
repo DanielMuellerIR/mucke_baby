@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import shutil
 import subprocess
 import sys
@@ -122,7 +123,33 @@ def main():
         server_thread.start()
         external_pulse = os.environ.get('MUCKE_RUNTIME_EXTERNAL_PULSE') == '1'
         server_address = os.environ['PULSE_SERVER'] if external_pulse else 'unix:' + str(runtime / 'native')
-        environment = dict(os.environ, QT_QPA_PLATFORM='offscreen', XDG_RUNTIME_DIR=str(runtime), PULSE_SERVER=server_address, GIO_USE_VFS='local')
+        data_dir = root / 'xdg-data' / 'MuckeBaby'
+        data_dir.mkdir(parents=True)
+        library = data_dir / 'library.json'
+        live_id = '10000000-0000-4000-8000-000000000001'
+        disabled_id = '10000000-0000-4000-8000-000000000002'
+        url = f'http://127.0.0.1:{server.server_port}/live'
+        library_bytes = json.dumps({
+            'format': 'mucke-baby-linux-library', 'formatVersion': 1, 'bookmarks': [],
+            'stations': [{'id': live_id, 'name': 'Björk Radio', 'url': url, 'enabled': True},
+                         {'id': disabled_id, 'name': 'Björk Archiv', 'url': url + '?archive', 'enabled': False}],
+            'groups': [{'id': '20000000-0000-4000-8000-000000000001', 'name': 'Spät', 'stationIDs': [live_id, disabled_id]},
+                       {'id': '20000000-0000-4000-8000-000000000002', 'name': 'Spätklassik', 'stationIDs': [live_id]}],
+        }).encode()
+        library.write_bytes(library_bytes)
+        environment = dict(os.environ, QT_QPA_PLATFORM='offscreen', XDG_RUNTIME_DIR=str(runtime),
+                           XDG_DATA_HOME=str(data_dir.parent), TMPDIR=str(runtime), PULSE_SERVER=server_address, GIO_USE_VFS='local')
+        cli_env = dict(environment)
+        cli_env.pop('QT_QPA_PLATFORM')
+        cli_env.pop('DISPLAY', None)
+        cli_env.pop('WAYLAND_DISPLAY', None)
+
+        def public_cli(*args, expected=0):
+            result = subprocess.run([binary, *args], env=cli_env, capture_output=True, timeout=6)
+            assert result.returncode == expected, (args, result.stdout, result.stderr)
+            return json.loads(result.stdout if expected == 0 else result.stderr)
+
+        assert public_cli('current-title', expected=1) == {'error': 'app_unavailable'}
         results['audioBackend'] = 'external-isolated-sink' if external_pulse else 'private-pulseaudio'
         pulse_log = (root / 'pulse.log').open('wb')
         pulse = None
@@ -136,10 +163,10 @@ def main():
         try:
             if not external_pulse:
                 wait_for(lambda: (runtime / 'native').is_socket(), 5)
-            shared = ['--data-dir', str(root / 'data'), '--recordings-dir', str(root / 'recordings'), '--cache-dir', str(root / 'cache')]
+            shared = ['--data-dir', str(data_dir), '--recordings-dir', str(root / 'recordings'), '--cache-dir', str(root / 'cache')]
             state_file = root / 'state.json'
             command = [binary, *shared, '--no-autoplay', '--state-file', str(state_file),
-                       '--event-log', str(root / 'events.jsonl'), '--play', 'http://127.0.0.1:%d/live' % server.server_port,
+                       '--event-log', str(root / 'events.jsonl'),
                        '--recording', 'off', '--quit-after', '90000']
             if not results['gui']:
                 command.append('--no-window')
@@ -155,10 +182,41 @@ def main():
                 return subprocess.run(['dbus-send', '--session', '--dest=org.mpris.MediaPlayer2.muckebaby',
                     '--type=method_call', '--print-reply', '/org/mpris/MediaPlayer2', interface + '.' + method, *args],
                     env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=8, check=True).stdout
+            wait_for(lambda: state()['state'] == 'stopped')
+            assert public_cli('current-title') == {'title': None}
+            assert public_cli('find', '--name', 'missing') == {'stations': []}
+            matches = public_cli('find', '--name', 'BJÖRK')
+            assert matches == public_cli('find', '--group', 'SPÄT') == {'stations': [
+                {'id': live_id, 'name': 'Björk Radio', 'enabled': True, 'groups': ['Spät', 'Spätklassik']},
+                {'id': disabled_id, 'name': 'Björk Archiv', 'enabled': False, 'groups': ['Spät']},
+            ]}
+            assert library.read_bytes() == library_bytes and not connections
+            assert public_cli('play', disabled_id, expected=1) == {'error': 'station_unavailable'}
+            assert public_cli('play', url, expected=2) == {'error': 'invalid_arguments'}
+            # Ein gemischter Request darf weder Altbefehle noch CLI-Wiedergabe auslösen.
+            suffix = hashlib.sha256(os.fsencode(data_dir)).hexdigest()[:20]
+            socket_name = runtime / f'mucke-baby-{os.getuid()}-{suffix}'
+            with socket.socket(socket.AF_UNIX) as control:
+                control.settimeout(4)
+                control.connect(str(socket_name))
+                control.sendall(json.dumps({'cli': 1, 'operation': 'play', 'value': live_id,
+                                            'recording': True, 'play': url}).encode() + b'\n')
+                with control.makefile('rb') as reply:
+                    assert json.loads(reply.readline()) == {'cli': 1, 'error': 'invalid_request'}
+            assert not state()['recordRequested'] and not connections
+            cli('--recording', 'on')
+            wait_for(lambda: state()['recordRequested'])
+            assert public_cli('play', live_id, expected=1) == {'error': 'recording_enabled'}
+            assert not connections
+            cli('--recording', 'off')
+            wait_for(lambda: not state()['recordRequested'])
+            assert public_cli('play', live_id) == {'station_id': live_id}
             wait_for(lambda: state()['state'] == 'playing')
             results['version'] = state()['version']
             wait_for(lambda: state()['title'] == 'Fixture - Track A')
             assert not state()['recordRequested'] and not state()['recordActive']
+            assert public_cli('current-title') == {'title': 'Fixture - Track A'}
+            results['tests'].append('controlled-library-search-and-playback')
             assert len(connections) <= 2, connections
             results['tests'].append('live-ICY-default-recording-off-two-connections')
             assert 'Playing' in dbus('org.freedesktop.DBus.Properties', 'Get', 'string:org.mpris.MediaPlayer2.Player', 'string:PlaybackStatus')
