@@ -263,9 +263,8 @@ final class ICYMetadataReader: NSObject, URLSessionDataDelegate, @unchecked Send
             let date = self.lastAudioAt ?? Date()
             self.onCompletion?(date)
             if let completion = self.onTitleCompletion {
-                let streamGeneration = self.generation
-                self.titleQueue.async {
-                    if self.q.sync(execute: { self.generation == streamGeneration }) { completion(date) }
+                self.enqueueTitleEvent { _ in
+                    completion(date)
                 }
             }
             self.parserTask = nil
@@ -294,12 +293,20 @@ final class ICYMetadataReader: NSObject, URLSessionDataDelegate, @unchecked Send
         // Vor den folgenden Audio-Bytes auf derselben Parser-Queue melden.
         // Ein verzögerter Main-Titel darf den Recorder-Rollover nicht verschieben.
         onBoundary?(title, date)
+        enqueueTitleEvent { handler in
+            handler?(title, date)
+        }
+    }
+
+    // Ein letzter Titel darf nach Verbindungsende noch ankommen. Erst ein
+    // Stop oder eine neue Verbindung entwertet seine Generation.
+    private func enqueueTitleEvent(_ deliver: @escaping @Sendable ((@Sendable (String, Date) -> Void)?) -> Void) {
         let streamGeneration = generation
         titleQueue.async {
-            // Ein letzter Titel darf auch nach regulärem Verbindungsende ankommen.
-            // Nur ein Stop oder eine neue Verbindung entwertet seine Generation.
-            let callback = self.q.sync { self.generation == streamGeneration ? self.titleHandler : nil }
-            callback?(title, date)
+            let (isCurrent, handler) = self.q.sync {
+                (self.generation == streamGeneration, self.titleHandler)
+            }
+            if isCurrent { deliver(handler) }
         }
     }
 

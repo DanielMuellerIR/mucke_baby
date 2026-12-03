@@ -82,10 +82,13 @@ final class CommandFixture: RadioCommandTarget {
                             name: "Björk Radio", url: "http://127.0.0.1/stream")
         let disabled = Station(id: UUID(uuidString: "10000000-0000-4000-8000-000000000002")!,
                                name: "Björk Archiv", url: "http://127.0.0.1/archive", enabled: false)
-        fixture.commandStations = [valid, disabled]
+        let other = Station(id: UUID(uuidString: "10000000-0000-4000-8000-000000000003")!,
+                            name: "Anderer Sender", url: "http://127.0.0.1/other")
+        fixture.commandStations = [valid, disabled, other]
         let group = StationGroup(name: "Spät", stationIDs: [valid.id, disabled.id])
         let duplicate = StationGroup(name: "Spätklassik", stationIDs: [valid.id])
         let commands = CLICommands(radio: RadioCommands(target: fixture), groups: [group, duplicate])
+        precondition(commands.execute(CLIRequest(operation: .name, value: nil))["error"] as? String == "invalid_request")
         guard let server = CLIMessageServer(name: portName, handler: { request in
             let reply = commands.execute(request)
             if fixture.starts == [valid.id] {
@@ -134,6 +137,8 @@ final class CommandFixture: RadioCommandTarget {
         precondition(title["title"] as? String == "Björk - Grüße 東京")
         let repeated = try call(CLIRequest(operation: .play, value: id))
         precondition(repeated["station_id"] as? String == id)
+        let blocked = try call(CLIRequest(operation: .play, value: "10000000-0000-4000-8000-000000000003"))
+        precondition(blocked["error"] as? String == "recording_enabled")
         print("CLI: lokale Prozessgrenze, Name, Gruppe, stabile IDs, Aufnahmegrenze und Titel OK")
     }
 }

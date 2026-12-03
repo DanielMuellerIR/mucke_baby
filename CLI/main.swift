@@ -7,17 +7,24 @@ Usage: mucke-baby find --name QUERY
        mucke-baby current-title
 """
 
+func write(_ data: Data, to output: FileHandle) {
+    do { try output.write(contentsOf: data + Data([10])) }
+    catch { exit(1) }
+}
+
 func fail(_ reason: String, status: Int32) -> Never {
     let data = try! JSONSerialization.data(withJSONObject: ["error": reason])
-    FileHandle.standardError.write(data + Data([10]))
+    try? FileHandle.standardError.write(contentsOf: data + Data([10]))
     exit(status)
 }
 
+// Geschlossene Pipes als Schreibfehler behandeln.
+signal(SIGPIPE, SIG_IGN)
 let args = Array(CommandLine.arguments.dropFirst())
 let request: CLIRequest
 switch args.first {
 case "--help" where args.count == 1, "-h" where args.count == 1:
-    print(usage)
+    write(Data(usage.utf8), to: .standardOutput)
     exit(0)
 case "find" where args.count == 3 && ["--name", "--group"].contains(args[1]):
     request = CLIRequest(operation: args[1] == "--name" ? .name : .group, value: args[2])
@@ -39,4 +46,4 @@ guard let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String:
     fail(CLITransportError.controlUnavailable.rawValue, status: 1)
 }
 if let error = object["error"] as? String { fail(error, status: 1) }
-FileHandle.standardOutput.write(bytes + Data([10]))
+write(bytes, to: .standardOutput)

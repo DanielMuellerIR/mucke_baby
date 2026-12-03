@@ -7,6 +7,8 @@ final class CLIMessageServer {
 
     init?(name: String = CLIPort.name, handler: @escaping @MainActor @Sendable (CLIRequest) -> [String: Any]) {
         let context = Handler(handler)
+        // Der C-Aufruf übernimmt den Handler erst über den retain-Callback.
+        defer { withExtendedLifetime(context) {} }
         var portContext = CFMessagePortContext(version: 0,
             info: Unmanaged.passUnretained(context).toOpaque(),
             retain: { info in
@@ -43,6 +45,8 @@ final class CLIMessageServer {
     }
 
     func stop() { CFMessagePortInvalidate(port) }
+
+    isolated deinit { CFMessagePortInvalidate(port) }
 
     private final class Handler: Sendable {
         let handle: @MainActor @Sendable (CLIRequest) -> [String: Any]

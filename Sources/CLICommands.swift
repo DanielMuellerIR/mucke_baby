@@ -8,7 +8,7 @@ struct CLICommands {
     func execute(_ request: CLIRequest) -> [String: Any] {
         switch request.operation {
         case .name, .group:
-            let query = request.value ?? ""
+            guard let query = request.value, request.isValid else { return ["error": "invalid_request"] }
             var groupNames: [UUID: [String]] = [:]
             var groupMatches = Set<UUID>()
             for group in groups {

@@ -20,15 +20,7 @@ enum CLIPort {
     static let messageID: Int32 = 1
     static let requestLimit = 8192
     static let replyLimit = 4 * 1024 * 1024
-}
 
-
-enum CLITransportError: String, Error {
-    case appUnavailable = "app_unavailable"
-    case controlUnavailable = "control_unavailable"
-}
-
-extension CLIPort {
     static func send(_ bytes: Data, to name: String = CLIPort.name) throws -> Data {
         guard let port = CFMessagePortCreateRemote(nil, name as CFString) else { throw CLITransportError.appUnavailable }
         var reply: Unmanaged<CFData>?
@@ -38,4 +30,9 @@ extension CLIPort {
         }
         return response as Data
     }
+}
+
+enum CLITransportError: String, Error {
+    case appUnavailable = "app_unavailable"
+    case controlUnavailable = "control_unavailable"
 }

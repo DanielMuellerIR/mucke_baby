@@ -3,6 +3,11 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 1.10.21 — 2026-12-03
+
+- macOS keeps the local CLI available throughout the app session and reports
+  closed output pipes without crashing.
+
 ## 1.10.20 — 2026-12-02
 
 - macOS and Linux can search saved stations by name or group, play a saved station

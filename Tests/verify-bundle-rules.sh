@@ -89,7 +89,7 @@ echo "2. Regel 2: keine absoluten Build-Mac-Pfade im ausgelieferten Bundle"
 # einer Pipeline schliesst die Leitung nach dem ersten Treffer, der Erzeuger stirbt
 # an SIGPIPE, und `pipefail` machte daraus faelschlich einen Fehlschlag.
 code_matches() {   # $1 = erweiterter regulaerer Ausdruck
-    grep -rnE --include='*.swift' "$1" Sources 2>/dev/null \
+    grep -rnE --include='*.swift' "$1" Sources CLI 2>/dev/null \
         | filter_comments
 }
 
@@ -98,9 +98,9 @@ code_matches() {   # $1 = erweiterter regulaerer Ausdruck
 hits="$(code_matches '#filePath|#file[^P]')"
 if [ -n "$hits" ]; then
     printf '%s\n' "$hits" >&2
-    bad "#filePath/#file in Sources — der Quellpfad des Build-Macs landet im Binary"
+    bad "#filePath/#file in Sources oder CLI — Quellpfade landen im Binary"
 else
-    ok "kein #filePath/#file in Sources"
+    ok "kein #filePath/#file in Sources und CLI"
 fi
 
 # `Bundle.module` waere der zweite Weg: SwiftPM baut in den dafuer erzeugten Zugriff
@@ -109,9 +109,9 @@ fi
 hits="$(code_matches 'Bundle\.module')"
 if [ -n "$hits" ]; then
     printf '%s\n' "$hits" >&2
-    bad "Bundle.module in Sources — bringt den absoluten .build-Pfad ins Binary"
+    bad "Bundle.module in Sources oder CLI — bringt den absoluten .build-Pfad ins Binary"
 else
-    ok "kein Bundle.module in Sources"
+    ok "kein Bundle.module in Sources und CLI"
 fi
 
 # Direkte Probe am eigenen Binary, falls schon gebaut. Geprueft wird nur unser
@@ -127,13 +127,19 @@ if [ -f "$BIN" ]; then
     else
         bad "Lizenztexte fehlen im Bundle oder stimmen nicht mit den Quellen überein"
     fi
-    home_paths="$(strings -a "$BIN" | grep -F "$HOME/")"
-    if [ -n "$home_paths" ]; then
-        printf '%s\n' "$home_paths" | sed 's/^/    /' >&2
-        bad "gebautes Binary enthaelt Pfade aus dem Heimatverzeichnis"
-    else
-        ok "gebautes Binary enthaelt keine Pfade aus dem Heimatverzeichnis"
-    fi
+    for binary in "$BIN" "${BIN%/*}/mucke-baby"; do
+        if [ ! -f "$binary" ]; then
+            bad "Binary fehlt im Bundle: ${binary##*/}"
+            continue
+        fi
+        home_paths="$(strings -a "$binary" | grep -F "$HOME/")"
+        if [ -n "$home_paths" ]; then
+            printf '%s\n' "$home_paths" | sed 's/^/    /' >&2
+            bad "${binary##*/} enthält Pfade aus dem Heimatverzeichnis"
+        else
+            ok "${binary##*/} enthält keine Pfade aus dem Heimatverzeichnis"
+        fi
+    done
 else
     # Ein fehlender Pruefgegenstand ist kein Erfolg. Ohne Binary laeuft der Test
     # weiter (er baut bewusst nichts), meldet den Verzicht aber im Ergebnis —

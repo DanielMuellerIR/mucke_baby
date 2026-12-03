@@ -99,9 +99,13 @@ run_harness library-exchange-harness "${store_sources[@]}" Sources/ExchangeMerge
 
 run_harness fixture-tone-harness Tests/FixtureTone.swift Tests/FixtureToneHarness.swift
 
-run_harness radio-commands-harness Sources/Safety.swift "${history_sources[@]}" "${recorder_sources[@]}" \
+run_harness radio-commands-harness -O -whole-module-optimization Sources/Safety.swift "${history_sources[@]}" "${recorder_sources[@]}" \
   Sources/HistoryFilter.swift Sources/RadioCommands.swift Sources/StationSelection.swift \
   Sources/CLIProtocol.swift Sources/CLICommands.swift Sources/CLIMessageServer.swift Tests/RadioCommandsHarness.swift
+
+swiftc -O -target arm64-apple-macos14.2 -sdk "$(xcrun --show-sdk-path)" \
+  -module-cache-path "$BUILD/module-cache" Sources/CLIProtocol.swift CLI/main.swift -o "$BUILD/mucke-baby"
+python3 Tests/cli-exit-status.py "$BUILD/mucke-baby"
 
 run_harness export-queue-harness "${export_sources[@]}" Sources/ExportQueue.swift \
   Tests/ExportQueueHarness.swift
