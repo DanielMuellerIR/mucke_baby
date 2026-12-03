@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - macOS keeps the local CLI available throughout the app session and reports
   closed output pipes without crashing.
+- Linux displays command-line help and the version without a desktop session.
+  CLI output errors return a failure status, and the Linux package includes
+  the linked CLI documentation.
 
 ## 1.10.20 — 2026-12-02
 

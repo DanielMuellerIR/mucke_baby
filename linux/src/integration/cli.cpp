@@ -28,7 +28,8 @@ QJsonObject error(const QString &code) { return {{"error", code}}; }
 int printJSON(const QJsonObject &value, int status) {
     const auto bytes = json(value) + '\n';
     auto *output = status == 0 ? stdout : stderr;
-    return std::fwrite(bytes.constData(), 1, size_t(bytes.size()), output) == size_t(bytes.size()) ? status : 1;
+    if (std::fwrite(bytes.constData(), 1, size_t(bytes.size()), output) != size_t(bytes.size())) return 1;
+    return std::fflush(output) == 0 ? status : 1;
 }
 
 bool matches(const QString &text, const QString &query) {
@@ -111,7 +112,7 @@ void executeCLI(const QJsonObject &request, const LibraryStore &store, MediaEngi
         reply(error("invalid_request"));
     } else if ((operation == "name" || operation == "group") && !value.isEmpty() && value.toUtf8().size() <= 4096) {
         reply(findStations(store, operation, value));
-    } else if (operation == "currentTitle" && !request.contains("value")) {
+    } else if (operation == "currentTitle") {
         const auto snapshot = engine.snapshot();
         const auto &track = snapshot.heardTrack;
         const bool hasTitle = !snapshot.previewActive && snapshot.state != PlaybackState::Stopped &&

@@ -2,6 +2,7 @@
 #include <iostream>
 #include <cstdlib>
 using Mucke::MediaPrivate::PlaybackHealth;
+using Mucke::MediaPrivate::PlaybackRetry;
 static void check(bool value, const char *why) { if (!value) { std::cerr << why << '\n'; std::exit(1); } }
 int main() {
     PlaybackHealth health; health.begin(0);
@@ -13,5 +14,15 @@ int main() {
     health.begin(600000); health.progress(601000); health.tick(605000); health.progress(606000);
     for (qint64 now = 607000; now < 666000; now += 1000) { health.progress(now); check(!health.tick(now).renewBudget, "Progress interruption restarts stability interval"); }
     health.progress(666000); check(health.tick(666000).renewBudget, "Fresh uninterrupted60s restores budget");
+    PlaybackRetry retry;
+    check(retry.schedule() == 2000 && retry.pending(), "First retry starts with short delay");
+    retry.cancel();
+    check(!retry.begin() && !retry.pending(), "Switching back to Live cancels a pending retry");
+    check(retry.schedule() == 2000 && retry.begin(), "A cancelled timer did not consume an attempt");
+    check(retry.schedule() == 5000 && retry.begin(), "Second retry uses longer delay");
+    check(retry.schedule() == 15000 && retry.begin(), "Third retry uses longest delay");
+    check(retry.schedule() == 0 && !retry.pending(), "Only a started retry consumes the limit");
+    retry.renewBudget();
+    check(retry.schedule() == 2000, "Stable playback resets the retry delay");
     std::cout << "media health:15s stall,60s stable renewal, flap/pause/stop guards passed\n";
 }

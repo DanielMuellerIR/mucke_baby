@@ -23,4 +23,27 @@ private:
     qint64 lastProgress = 0, stableSince = -1;
     bool monitoring = false, renewed = false, reportedStall = false;
 };
+
+class PlaybackRetry {
+public:
+    bool pending() const { return scheduled; }
+    int schedule() {
+        constexpr int delays[] = {2000, 5000, 15000};
+        if (scheduled || started == 3) return 0;
+        scheduled = true;
+        return delays[started];
+    }
+    bool begin() {
+        if (!scheduled) return false;
+        scheduled = false;
+        ++started;
+        return true;
+    }
+    void cancel() { scheduled = false; }
+    void renewBudget() { started = 0; }
+
+private:
+    int started = 0;
+    bool scheduled = false;
+};
 }

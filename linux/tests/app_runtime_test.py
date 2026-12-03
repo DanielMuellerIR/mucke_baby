@@ -126,7 +126,7 @@ def main():
         data_dir = root / 'xdg-data' / 'MuckeBaby'
         data_dir.mkdir(parents=True)
         library = data_dir / 'library.json'
-        live_id = '10000000-0000-4000-8000-000000000001'
+        live_id = '10000000-0000-4000-8000-0000000000a1'
         disabled_id = '10000000-0000-4000-8000-000000000002'
         url = f'http://127.0.0.1:{server.server_port}/live'
         library_bytes = json.dumps({
@@ -149,7 +149,13 @@ def main():
             assert result.returncode == expected, (args, result.stdout, result.stderr)
             return json.loads(result.stdout if expected == 0 else result.stderr)
 
+        for flag, text in [('--help', b'Usage:'), ('-h', b'Usage:'),
+                           ('--version', b'MuckeBaby '), ('-v', b'MuckeBaby ')]:
+            result = subprocess.run([binary, flag], env=cli_env, capture_output=True, timeout=6, check=True)
+            assert text in result.stdout, (flag, result.stdout)
         assert public_cli('current-title', expected=1) == {'error': 'app_unavailable'}
+        assert public_cli('find', '--name', '', expected=2) == {'error': 'invalid_arguments'}
+        assert public_cli('find', '--group', 'é' * 2049, expected=2) == {'error': 'invalid_arguments'}
         results['audioBackend'] = 'external-isolated-sink' if external_pulse else 'private-pulseaudio'
         pulse_log = (root / 'pulse.log').open('wb')
         pulse = None
@@ -184,6 +190,9 @@ def main():
                     env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=8, check=True).stdout
             wait_for(lambda: state()['state'] == 'stopped')
             assert public_cli('current-title') == {'title': None}
+            with open('/dev/full', 'wb') as output:
+                result = subprocess.run([binary, 'current-title'], env=cli_env, stdout=output, timeout=6)
+            assert result.returncode == 1
             assert public_cli('find', '--name', 'missing') == {'stations': []}
             matches = public_cli('find', '--name', 'BJÖRK')
             assert matches == public_cli('find', '--group', 'SPÄT') == {'stations': [
@@ -192,6 +201,7 @@ def main():
             ]}
             assert library.read_bytes() == library_bytes and not connections
             assert public_cli('play', disabled_id, expected=1) == {'error': 'station_unavailable'}
+            assert public_cli('play', '10000000-0000-4000-8000-0000000000ff', expected=1) == {'error': 'station_unavailable'}
             assert public_cli('play', url, expected=2) == {'error': 'invalid_arguments'}
             # Ein gemischter Request darf weder Altbefehle noch CLI-Wiedergabe auslösen.
             suffix = hashlib.sha256(os.fsencode(data_dir)).hexdigest()[:20]
@@ -210,7 +220,7 @@ def main():
             assert not connections
             cli('--recording', 'off')
             wait_for(lambda: not state()['recordRequested'])
-            assert public_cli('play', live_id) == {'station_id': live_id}
+            assert public_cli('play', live_id.upper()) == {'station_id': live_id}
             wait_for(lambda: state()['state'] == 'playing')
             results['version'] = state()['version']
             wait_for(lambda: state()['title'] == 'Fixture - Track A')
@@ -258,6 +268,9 @@ def main():
             results['playing'] = metrics(app.pid, 5)
             cli('--recording', 'on')
             wait_for(lambda: state()['recordActive'], 8)
+            connections_before = len(connections)
+            assert public_cli('play', live_id.upper()) == {'station_id': live_id}
+            assert state()['recordActive'] and len(connections) == connections_before
             dbus('org.mpris.MediaPlayer2.Player', 'Pause')
             wait_for(lambda: state()['state'] == 'stopped' and not state()['recordActive'])
             assert state()['recordRequested']

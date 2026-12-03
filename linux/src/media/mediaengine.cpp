@@ -183,7 +183,7 @@ public:
     void stop(bool preserveWakeIntent = false) {
         if (!preserveWakeIntent) resumeAfterWake = false;
         playbackHealth.cancel(); if (healthTimer) healthTimer->stop();
-        ++receptionGeneration; retryScheduled = false; closeReception();
+        ++receptionGeneration; playbackRetry.cancel(); closeReception();
         if (player) libvlc_audio_set_mute(player, 1);
         pendingShiftStart = false; outputExpired = false; pendingLiveJump = false; shiftStatus.clear();
         if (positionTimer) positionTimer->stop();
@@ -223,7 +223,7 @@ public:
             resumeAfterWake = false; stationPreview = preview; station = std::move(value); state.stationID = station.id; state.stationName = station.name;
             state.error = germanOrEnglish("Wiedergabe bleibt während des Systemschlafs gestoppt", "Playback stays stopped while the system sleeps"); publish(); return;
         }
-        stop(); resolvedURL.clear(); stationPreview = preview; state.previewActive = preview; station = std::move(value); retryCount = 0;
+        stop(); resolvedURL.clear(); stationPreview = preview; state.previewActive = preview; station = std::move(value); playbackRetry.renewBudget();
         if (preview) recordOverride = germanOrEnglish("Sendervorschau: Aufnahme und Verlauf sind aus", "Station preview: recording and history are off");
         state.stationID = station.id; state.stationName = station.name;
         if (!ensurePlayer() || !validStreamURL(station.url)) { fail(germanOrEnglish("Ungültige oder nicht unterstützte Stream-URL", "Invalid or unsupported stream URL")); return; }
@@ -382,7 +382,7 @@ public:
         if (visualizationRequested) monitor->setActive(true);
     }
     void scheduleRetry() {
-        if (retryScheduled)
+        if (playbackRetry.pending())
             return;
         playbackHealth.cancel();
         healthTimer->stop();
@@ -391,25 +391,21 @@ public:
         releasePlayer();
         shiftBuffer.reset();
         pendingShiftStart = false;
-        if (retryCount >= 3) {
+        const int delay = playbackRetry.schedule();
+        if (delay == 0) {
             state.state = PlaybackState::Error;
             state.error = germanOrEnglish("Stream nach drei Wiederverbindungsversuchen nicht verfügbar",
                                           "Stream unavailable after three reconnect attempts");
             publish();
             return;
         }
-        static const int delays[] = {2000, 5000, 15000};
-        const int delay = delays[retryCount];
-        retryScheduled = true;
         state.state = PlaybackState::Buffering;
         state.error = germanOrEnglish("Verbindung wird wiederhergestellt…", "Reconnecting…");
         publish();
         const quint64 current = receptionGeneration;
         QTimer::singleShot(delay, this, [this, current] {
-            if (current != receptionGeneration || !retryScheduled)
+            if (current != receptionGeneration || !playbackRetry.begin())
                 return;
-            retryScheduled = false;
-            ++retryCount;
             ++receptionGeneration;
             sessionID = uniqueID();
             resolve(QUrl(station.url), 0);
@@ -731,7 +727,7 @@ public:
     }
     void restartCaptureForTimeshift(bool signalLiveJump = false) {
         ++receptionGeneration;
-        retryScheduled = false;
+        playbackRetry.cancel();
         resetAACVerification();
         if (shiftReader) shiftReader->cancel();
         abortReply(reader); parser.reset();
@@ -762,9 +758,9 @@ public:
         lastMediaTime = -1; playbackHealth.begin(engineClock.elapsed()); healthTimer->start();
     }
     void healthTick() {
-        if (systemSleeping || retryScheduled || state.previewActive || state.timeshiftPaused || outputExpired || state.state == PlaybackState::Stopped || state.state == PlaybackState::Error) return;
+        if (systemSleeping || playbackRetry.pending() || state.previewActive || state.timeshiftPaused || outputExpired || state.state == PlaybackState::Stopped || state.state == PlaybackState::Error) return;
         const auto tick = playbackHealth.tick(engineClock.elapsed());
-        if (tick.renewBudget) { retryCount = 0; readerRetryCount = 0; }
+        if (tick.renewBudget) { playbackRetry.renewBudget(); readerRetryCount = 0; }
         if (tick.stalled) scheduleRetry();
     }
     void setEqualizer(bool enabled, QVector<double> values, double preamp) {
@@ -998,7 +994,8 @@ private:
     SongRangeResolver *songResolver = nullptr;
     QString cacheDirectory, sessionID;
     Station station; QUrl resolvedURL;
-    quint64 receptionGeneration = 0, outputGeneration = 0; int retryCount = 0, readerRetryCount = 0; bool retryScheduled = false, receiving = false, shutDown = false;
+    MediaPrivate::PlaybackRetry playbackRetry;
+    quint64 receptionGeneration = 0, outputGeneration = 0; int readerRetryCount = 0; bool receiving = false, shutDown = false;
     QNetworkAccessManager *network = nullptr; QNetworkReply *resolver = nullptr, *reader = nullptr;
     MediaPrivate::PulseMonitor *monitor = nullptr;
     bool visualizationRequested = false;

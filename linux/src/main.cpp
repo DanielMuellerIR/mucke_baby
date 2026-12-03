@@ -31,6 +31,7 @@
 #include <QTranslator>
 #include <QLibraryInfo>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 
 using namespace Mucke;
@@ -67,19 +68,8 @@ public:
         return false;
     }
 };
-}
-int main(int argc,char **argv) {
-    if (argc > 1 && argv[1][0] != '-') return runCLI(argc, argv);
-    QApplication app(argc,argv);
-    QCoreApplication::setApplicationName(QStringLiteral("MuckeBaby"));
-    QCoreApplication::setOrganizationName(QStringLiteral("MuckeBaby"));
-    QCoreApplication::setOrganizationDomain(QStringLiteral("de.danielmuller"));
-    QCoreApplication::setApplicationVersion(QStringLiteral(MUCKE_VERSION));
-    QGuiApplication::setDesktopFileName(QStringLiteral("de.danielmuller.muckebaby"));
-    QApplication::setApplicationDisplayName(QStringLiteral("Mucke, Baby!"));
-    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon.png")));
-    qRegisterMetaType<Station>();qRegisterMetaType<QVector<Station>>();qRegisterMetaType<Track>();qRegisterMetaType<PlaybackSnapshot>();
-    QCommandLineParser parser;
+
+void configureParser(QCommandLineParser &parser) {
     parser.setApplicationDescription(QStringLiteral("Mucke, Baby! — Linux internet radio\n"
         "Control a running app: find --name QUERY, find --group QUERY, play STATION_ID, current-title"));
     parser.addHelpOption();parser.addVersionOption();
@@ -98,6 +88,31 @@ int main(int argc,char **argv) {
     parser.addOption({"status","Print JSON status of an already running instance"});
     parser.addOption({"volume","Set volume, from 0 to 100","percent"});
     parser.addOption({"recording","Explicitly enable or disable stream recording","on|off"});
+}
+}
+int main(int argc,char **argv) {
+    if (argc > 1 && argv[1][0] != '-') return runCLI(argc, argv);
+    if (argc == 2 && (std::strcmp(argv[1], "-h") == 0 || std::strcmp(argv[1], "--help") == 0 ||
+                      std::strcmp(argv[1], "-v") == 0 || std::strcmp(argv[1], "--version") == 0)) {
+        QCoreApplication app(argc, argv);
+        QCoreApplication::setApplicationName(QStringLiteral("MuckeBaby"));
+        QCoreApplication::setApplicationVersion(QStringLiteral(MUCKE_VERSION));
+        QCommandLineParser parser;
+        configureParser(parser);
+        parser.process(app);
+        return 0;
+    }
+    QApplication app(argc,argv);
+    QCoreApplication::setApplicationName(QStringLiteral("MuckeBaby"));
+    QCoreApplication::setOrganizationName(QStringLiteral("MuckeBaby"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("de.danielmuller"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(MUCKE_VERSION));
+    QGuiApplication::setDesktopFileName(QStringLiteral("de.danielmuller.muckebaby"));
+    QApplication::setApplicationDisplayName(QStringLiteral("Mucke, Baby!"));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon.png")));
+    qRegisterMetaType<Station>();qRegisterMetaType<QVector<Station>>();qRegisterMetaType<Track>();qRegisterMetaType<PlaybackSnapshot>();
+    QCommandLineParser parser;
+    configureParser(parser);
     parser.process(app);
     const bool hidden=parser.isSet("no-window");
     const QString dataDir=QDir::cleanPath(parser.isSet("data-dir")?QFileInfo(parser.value("data-dir")).absoluteFilePath():QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+QStringLiteral("/MuckeBaby"));
@@ -244,7 +259,7 @@ int main(int argc,char **argv) {
                     socket->disconnectFromServer();
                 };
                 if (cli) {
-                    socket->disconnect(SIGNAL(readyRead()), &app, nullptr);
+                    QObject::disconnect(socket, &QLocalSocket::readyRead, &app, nullptr);
                     executeCLI(request, store, engine, std::move(reply));
                 } else {
                     if(document.isObject())execute(request);
