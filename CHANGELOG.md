@@ -3,6 +3,13 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 1.10.22 — 2026-12-07
+
+- macOS shows failures to load or save listening history. A failed deletion
+  keeps the visible entries and preserves recordings selected for joint cleanup.
+- macOS reports when a damaged listening-history file has been backed up and a
+  new history file will be used.
+
 ## 1.10.21 — 2026-12-03
 
 - macOS keeps the local CLI available throughout the app session and reports

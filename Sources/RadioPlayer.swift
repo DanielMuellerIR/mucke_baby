@@ -711,9 +711,9 @@ final class RadioPlayer: ObservableObject {
         currentStreamURL = nil
     }
 
-    // Verlauf + zugehoerige Aufnahmen aelter als `cutoff` loeschen.
+    // Zugehörige Aufnahmen erst nach erfolgreicher Verlaufsbereinigung löschen.
     func cleanupHistory(olderThan cutoff: Date) {
-        history.remove(olderThan: cutoff)
+        guard history.remove(olderThan: cutoff) else { return }
         recorder.prune(olderThan: cutoff)
     }
 

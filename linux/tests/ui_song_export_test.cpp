@@ -13,11 +13,11 @@ namespace {
 QVector<SongExportProposal> fixture;
 PlaybackSnapshot playback;
 int preparations = 0, exports = 0, activeExports = 0, peakExports = 0, cancels = 0, stoppedPreviews = 0;
-QString currentJob;
+QString currentJob, cancellationRequested;
 bool failFirst = false;
 void reset() {
     fixture.clear(); playback = {}; preparations = exports = activeExports = peakExports = cancels = stoppedPreviews = 0;
-    currentJob.clear(); failFirst = false;
+    currentJob.clear(); cancellationRequested.clear(); failFirst = false;
 }
 Track track(QString id) { Track t; t.id = id; t.artist = "Example Artist"; t.title = "Example Song"; return t; }
 SongExportProposal proposal(QString id, SongAudioStatus status = SongAudioStatus::Available) {
@@ -29,6 +29,13 @@ SongExportProposal proposal(QString id, SongAudioStatus status = SongAudioStatus
     return p;
 }
 QByteArray read(QString path) { QFile f(path); if (!f.open(QIODevice::ReadOnly)) return {}; return f.readAll(); }
+void finishCancelledExport(MediaEngine &media) {
+    const auto job = cancellationRequested;
+    cancellationRequested.clear();
+    currentJob.clear();
+    --activeExports;
+    emit media.exportFinished(job, {}, "cancelled");
+}
 }
 namespace Mucke {
 class MediaEngine::Impl {};
@@ -46,7 +53,7 @@ void MediaEngine::exportPreparedSong(QString job, SongExportProposal, double, do
     ++exports; ++activeExports; peakExports = std::max(peakExports, activeExports); currentJob = job;
     const bool fail = failFirst && exports == 1;
     QTimer::singleShot(15, this, [this, job, path, fail] {
-        if (currentJob != job) return;
+        if (currentJob != job || cancellationRequested == job) return;
         --activeExports; currentJob.clear();
         QFile f(path);
         if (!f.open(QIODevice::WriteOnly)) { emit exportFinished(job, {}, f.errorString()); return; }
@@ -55,7 +62,7 @@ void MediaEngine::exportPreparedSong(QString job, SongExportProposal, double, do
     });
 }
 void MediaEngine::cancelExport(QString job) {
-    if (currentJob == job) { --activeExports; currentJob.clear(); emit exportFinished(job, {}, "cancelled"); }
+    if (currentJob == job) cancellationRequested = job;
 }
 void MediaEngine::previewFile(QString) { playback.recordActive = false; playback.previewActive = true; emit snapshotChanged(playback); }
 void MediaEngine::stopPreview() { ++stoppedPreviews; playback.previewActive = false; emit snapshotChanged(playback); }
@@ -214,7 +221,16 @@ class SongExportTest final : public QObject {
         fixture = {proposal("a"), proposal("b"), proposal("c")};
         modal(media, {track("a"), track("b"), track("c")}, [&](QDialog *d) {
             auto *all = button(d, "songPrepareAll"); QTRY_VERIFY(all->isEnabled()); all->click();
-            QCOMPARE(exports, 1); button(d, "songCancel")->click();
+            QCOMPARE(exports, 1);
+            button(d, "songCancel")->click();
+            QVERIFY(!cancellationRequested.isEmpty());
+            QCOMPARE(activeExports, 1);
+            QApplication::processEvents();
+            QVERIFY(!all->isEnabled());
+            all->click();
+            QCOMPARE(exports, 1);
+            QCOMPARE(activeExports, 1);
+            finishCancelledExport(media);
             QTRY_VERIFY(all->isEnabled()); QCOMPARE(exports, 1); QCOMPARE(activeExports, 0);
             auto *view = d->findChild<QTableView *>("songExportTable");
             for (int row = 0; row < 3; ++row)

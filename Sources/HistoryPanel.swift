@@ -86,6 +86,7 @@ struct HistoryPanel: View {
                 resultCount: visible.count,
                 onRefreshDate: { filterNow = Date() }
             )
+            persistenceNotice
             Divider()
             historyList(visible)
 
@@ -216,6 +217,20 @@ struct HistoryPanel: View {
         }
     }
 
+    @ViewBuilder
+    private var persistenceNotice: some View {
+        if let failure = history.persistenceFailure {
+            Label(failure.message, systemImage: "exclamationmark.triangle")
+                .themedFont(theme, .label, size: 11 * uiFontScale)
+                .foregroundStyle(theme.palette.songListText)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .accessibilityIdentifier("history-persistence-error")
+        }
+    }
+
     private var filterBinding: Binding<HistoryFilter> {
         Binding(get: { filter }, set: { value in updateFilter { $0 = value } })
     }
@@ -289,9 +304,11 @@ struct HistoryPanel: View {
             .overlay {
                 if visible.isEmpty {
                     VStack(spacing: 10) {
-                        Text(history.entries.isEmpty ? String(localized: "Noch nichts gehört.")
-                             : String(localized: "Keine Titel für diese Filter."))
-                            .multilineTextAlignment(.center)
+                        if history.persistenceFailure != .load || !history.entries.isEmpty {
+                            Text(history.entries.isEmpty ? String(localized: "Noch nichts gehört.")
+                                 : String(localized: "Keine Titel für diese Filter."))
+                                .multilineTextAlignment(.center)
+                        }
                         if filter.isActive {
                             Button("Filter zurücksetzen") { updateFilter { $0 = HistoryFilter() } }
                                 .buttonStyle(.bordered)

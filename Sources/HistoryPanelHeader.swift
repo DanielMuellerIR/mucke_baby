@@ -51,6 +51,7 @@ struct HistoryPanelHeader: View {
                 }
             } label: { Image(systemName: "ellipsis.circle").foregroundStyle(theme.palette.songListActions) }
                 .menuStyle(.borderlessButton).fixedSize().help("Verlauf-Optionen")
+                .accessibilityLabel("Verlauf-Optionen").accessibilityIdentifier("history-options")
             Button { onClose() } label: { Image(systemName: "sidebar.trailing").foregroundStyle(theme.palette.songListActions) }
                 .buttonStyle(.plain).help("Verlauf ausblenden")
         }

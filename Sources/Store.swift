@@ -67,11 +67,11 @@ final class Store: ObservableObject {
                 adoptImport(imported, data: data, pending: recovery.pending, notice: recovery.notice)
                 return
             }
-            let loaded = try JSONFileRecovery.loadSnapshot(StationCollection.self, from: stationsURL) { data in
+            let loaded = try JSONFileRecovery.loadSnapshot(StationCollection.self, from: stationsURL, validate: { data in
                 if let header = try? JSONDecoder().decode(Header.self, from: data), header.formatVersion != 2 {
                     throw StationLoadVersionError.unsupported
                 }
-            }
+            })
             collection = loaded?.value; diskData = loaded?.data
         }
         catch StationLoadVersionError.unsupported {

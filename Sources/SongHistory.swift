@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // Ein empfangener Titel: Sender, Roh-Text (ICY), aufgeteilt in Interpret/Titel,
 // plus Start/Ende. `end == nil` => laeuft gerade noch.
@@ -35,10 +36,24 @@ struct SongEntry: Identifiable, Codable, Equatable, Sendable {
 // geschlossen. Persistiert nach Application Support, ueberlebt Neustarts.
 @MainActor
 final class SongHistory: ObservableObject {
+    enum PersistenceFailure {
+        case load
+        case write
+
+        var message: String {
+            switch self {
+            case .load: String(localized: "Verlauf nicht geladen. Neue Titel werden nur vorübergehend angezeigt.")
+            case .write: String(localized: "Verlauf konnte nicht gespeichert werden.")
+            }
+        }
+    }
+
     @Published private(set) var entries: [SongEntry] = []
+    @Published private(set) var persistenceFailure: PersistenceFailure?
+    @Published var showRecoveryNotice = false
 
     private let fileURL: URL
-    private var canPersist = true
+    private static let log = Logger(subsystem: "de.danielmuller.macradio", category: "SongHistory")
     private let maxEntries = 2000
     // Aufraeum-Schwellen fuer kurze Eintraege (ICY-Glitches, Jingles, kurz
     // angespielte Sender / Mitschnitte). Stand 2026-06-07.
@@ -67,17 +82,8 @@ final class SongHistory: ObservableObject {
            last.station == station, last.raw == text, last.sessionID == sessionID {
             return  // selber Song laeuft weiter
         }
-        // Offenen Eintrag schliessen und dabei alle Fragmente
-        // < 5 s weg — auch einen Mitschnitt-Platzhalter, dessen erster echter Titel
-        // quasi sofort kam (bei Titel-Sendern keine 0-Sekunden-"Mitschnitt"-Zeile).
-        // Deckte der Platzhalter eine echte titel-lose Luecke (>= 5 s) ab, bleibt er.
-        closeEnd(at: date)
         let (artist, title) = SongEntry.split(text)
-        let entry = SongEntry(station: station, raw: text, artist: artist, title: title, start: date, sessionID: sessionID)
-        entries.append(entry)
-        removeShort(shortImmediate)
-        if entries.count > maxEntries { entries.removeFirst(entries.count - maxEntries) }
-        save()
+        append(SongEntry(station: station, raw: text, artist: artist, title: title, start: date, sessionID: sessionID))
     }
 
     // Platzhalter-Eintrag fuer eine Mitschnitt-Session oeffnen. Deckt die Zeit
@@ -87,17 +93,24 @@ final class SongHistory: ObservableObject {
     // Recorder-Clip-Start, damit der Export-Offset stimmt. Kommt spaeter ein echter
     // Titel, schliesst `note()` den Platzhalter und legt normale Eintraege zusaetzlich an.
     func beginSession(station: String, at date: Date = Date(), sessionID: UUID? = nil) {
-        finishCurrent(at: date, pruningBelow: shortImmediate)
-        entries.append(SongEntry(station: station, raw: "Mitschnitt", start: date, placeholder: true, sessionID: sessionID))
+        append(SongEntry(station: station, raw: "Mitschnitt", start: date, placeholder: true, sessionID: sessionID))
+    }
+
+    private func append(_ entry: SongEntry) {
+        closeEnd(at: entry.start)
+        // Erst nach dem Anhängen kürzen, damit ein fortgesetzter Titel auch
+        // mit einem kurzen vorigen Abschnitt verbunden werden kann.
+        entries.append(entry)
+        removeShort(shortImmediate)
         if entries.count > maxEntries { entries.removeFirst(entries.count - maxEntries) }
-        save()
+        save(entries)
     }
 
     // Laufenden Eintrag mit Endzeit versehen (Stop/Senderwechsel/Songwechsel) und
     // anschliessend alle geschlossenen Fragmente < 5 s entfernen ("sofort nach Ende
     // des Mitschnitts"). Laufende (offene) Eintraege bleiben unangetastet.
     func closeCurrent(at date: Date = Date()) {
-        if finishCurrent(at: date, pruningBelow: shortImmediate) { save() }
+        if finishCurrent(at: date, pruningBelow: shortImmediate) { save(entries) }
     }
 
     @discardableResult
@@ -116,7 +129,7 @@ final class SongHistory: ObservableObject {
     // Bei Start UND Beenden aufrufen: alle geschlossenen Eintraege < 20 s entfernen
     // (raeumt auch Altbestand kurzer Mitschnitte nachtraeglich weg).
     func pruneOnLaunchOrQuit() {
-        if removeShort(shortLaunchQuit) { save() }
+        if removeShort(shortLaunchQuit) { save(entries) }
     }
 
     // Geschlossene Eintraege kuerzer als `maxSeconds` aus der Liste werfen.
@@ -159,36 +172,55 @@ final class SongHistory: ObservableObject {
         return true
     }
 
-    func clear() {
-        entries.removeAll()
-        save()
+    @discardableResult
+    func clear() -> Bool {
+        commitDeletion(keeping: [])
     }
 
     // Eintraege entfernen, deren Ende (bzw. Start) vor `cutoff` liegt.
-    func remove(olderThan cutoff: Date) {
-        let before = entries.count
-        entries.removeAll { ($0.end ?? $0.start) < cutoff }
-        if entries.count != before { save() }
+    func remove(olderThan cutoff: Date) -> Bool {
+        let remaining = entries.filter { ($0.end ?? $0.start) >= cutoff }
+        if remaining.count == entries.count, persistenceFailure == nil { return true }
+        return commitDeletion(keeping: remaining)
+    }
+
+    private func commitDeletion(keeping remaining: [SongEntry]) -> Bool {
+        guard save(remaining) else { return false }
+        entries = remaining
+        return true
     }
 
     // MARK: - Persistenz
 
     private func load() {
         do {
-            entries = try JSONFileRecovery.load([SongEntry].self, from: fileURL, decoder: .iso) ?? []
+            entries = try JSONFileRecovery.load([SongEntry].self, from: fileURL, decoder: .iso) {
+                showRecoveryNotice = true
+            } ?? []
         } catch {
-            canPersist = false
+            // Ohne verlässlichen Altstand darf diese Sitzung nichts überschreiben.
+            persistenceFailure = .load
+            Self.log.error("Verlauf konnte nicht geladen werden: \(error.localizedDescription)")
             return
         }
         // Beim Start war evtl. ein Eintrag noch offen -> schliessen, damit kein
         // ueber Tage "laufender" Song stehen bleibt.
-        if finishCurrent(at: Date(), pruningBelow: shortLaunchQuit) { save() }
+        if finishCurrent(at: Date(), pruningBelow: shortLaunchQuit) { save(entries) }
     }
 
-    private func save() {
-        guard canPersist else { return }
-        guard let data = try? JSONEncoder.isoPretty.encode(entries) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+    @discardableResult
+    private func save(_ snapshot: [SongEntry]) -> Bool {
+        guard persistenceFailure != .load else { return false }
+        do {
+            let data = try JSONEncoder.isoPretty.encode(snapshot)
+            try data.write(to: fileURL, options: .atomic)
+            if persistenceFailure != nil { persistenceFailure = nil }
+            return true
+        } catch {
+            if persistenceFailure != .write { persistenceFailure = .write }
+            Self.log.error("Verlauf konnte nicht gespeichert werden: \(error.localizedDescription)")
+            return false
+        }
     }
 }
 

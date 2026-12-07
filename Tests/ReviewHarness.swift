@@ -10,6 +10,7 @@ enum ReviewHarness {
         try testRecordingDeletionSkipsDirectories()
         try testRecordingLifecycle()
         try testPersistenceRecovery()
+        try testHistoryWriteFailure()
         try testHistorySessionIdentity()
         try testHistoryContinuity()
         try testHistoryFiltering()
@@ -33,6 +34,53 @@ enum ReviewHarness {
             FileHandle.standardError.write(Data("FEHLER: \(message)\n".utf8))
             exit(1)
         }
+    }
+
+    @MainActor
+    private static func testHistoryWriteFailure() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("MuckeBaby-History-\(UUID().uuidString)")
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+            try? files.removeItem(at: root)
+        }
+        let path = root.appendingPathComponent("verlauf.json")
+        let history = SongHistory(directory: root)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        history.note(station: "Fixture", raw: "Erster Titel", at: start)
+        history.closeCurrent(at: start.addingTimeInterval(30))
+        let persisted = try Data(contentsOf: path)
+        let oldEntries = history.entries
+
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+        check(!history.clear(), "Löschen meldet Erfolg trotz verweigertem Schreibzugriff")
+        check(!history.remove(olderThan: start.addingTimeInterval(60)), "Altersbereinigung meldet trotz Schreibfehler Erfolg")
+        check(history.entries == oldEntries && history.persistenceFailure == .write,
+              "Fehlgeschlagene Löschungen ändern den Verlauf oder lassen die Warnung aus")
+        history.note(station: "Fixture", raw: "Vorübergehender Titel", at: start.addingTimeInterval(60))
+        check(history.entries.count == 2 && history.persistenceFailure == .write,
+              "Ein nur vorübergehend verfügbarer Titel muss von der Speicherwarnung begleitet werden")
+        let afterFailure = try Data(contentsOf: path)
+        check(afterFailure == persisted, "Fehlgeschlagener Schreibzugriff verändert die Verlaufsdatei")
+
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+        check(history.clear() && history.entries.isEmpty && history.persistenceFailure == nil,
+              "Erneutes Löschen muss Datei und Ansicht leeren und die Warnung entfernen")
+        check(SongHistory(directory: root).entries.isEmpty, "Gelöschter Verlauf erscheint nach Neustart wieder")
+
+        let damaged = Data("recoverable partial history".utf8)
+        try damaged.write(to: path)
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+        let locked = SongHistory(directory: root)
+        check(locked.persistenceFailure == .load && !locked.showRecoveryNotice,
+              "Fehlgeschlagene Sicherung darf nur den Ladefehler melden")
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+        locked.note(station: "Fixture", raw: "Nur im Speicher", at: start)
+        check(!locked.clear() && locked.entries.count == 1 && locked.persistenceFailure == .load,
+              "Nach Ladefehler muss die alte Datei auch nach Aufheben der Sperre geschützt bleiben")
+        let retained = try Data(contentsOf: path)
+        check(retained == damaged, "Nach misslungener Sicherung wurde die beschädigte Datei überschrieben")
     }
 
     @MainActor
@@ -189,7 +237,15 @@ enum ReviewHarness {
         recorder.begin(station: "Fixture", contentType: "audio/mpeg")
         recorder.write(Data([1, 2, 3])); recorder.end(); recorder.flush()
         let history = SongHistory(directory: root)
-        history.note(station: "Fixture", raw: "New song")
+        check(history.entries.isEmpty && history.showRecoveryNotice && history.persistenceFailure == nil,
+              "Erfolgreiche Quarantäne muss den leeren Neustand melden und Schreiben erlauben")
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        history.note(station: "Fixture", raw: "New song", at: start)
+        history.closeCurrent(at: start.addingTimeInterval(30))
+        check(history.showRecoveryNotice, "Neue Titel dürfen die noch ungelesene Sicherungswarnung nicht schließen")
+        let reopened = SongHistory(directory: root)
+        check(reopened.entries == history.entries && !reopened.showRecoveryNotice,
+              "Neu gespeicherter Verlauf muss ohne erneute Sicherungswarnung laden")
         let backups = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.contains(".broken-") }
         check(backups.count == 2, "Index und Verlauf wurden ohne Sicherung ersetzt")

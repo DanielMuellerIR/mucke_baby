@@ -7,6 +7,7 @@ let uiLog = Logger(subsystem: "de.danielmuller.macradio", category: "ui")
 private struct AppNotices: ViewModifier {
     @ObservedObject var startup: StartupSettings
     @ObservedObject var store: Store
+    @ObservedObject var history: SongHistory
 
     func body(content: Content) -> some View {
         content
@@ -17,6 +18,11 @@ private struct AppNotices: ViewModifier {
             }
             .alert(store.persistenceMessage, isPresented: $store.persistenceFailed) {
                 Button("OK", role: .cancel) {}
+            }
+            .alert("Beschädigter Verlauf gesichert", isPresented: $history.showRecoveryNotice) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Die bisherige Datei bleibt als „verlauf.json.broken-…“ im App-Datenordner erhalten. Neue Titel werden in einer neuen Verlaufsdatei gespeichert.")
             }
     }
 }
@@ -74,7 +80,7 @@ struct MacRadioApp: App {
                 // Theme und ColorScheme ins Environment injizieren
                 .environment(\.theme, theme)
                 .preferredColorScheme(effectiveScheme)
-                .modifier(AppNotices(startup: startup, store: store))
+                .modifier(AppNotices(startup: startup, store: store, history: player.history))
         }
         // Die versteckte native Titelleiste lässt Platz für die gemeinsame Kopfleiste
         // ohne Glas-Kapseln. Sie reserviert links Platz für die Ampel-Buttons.

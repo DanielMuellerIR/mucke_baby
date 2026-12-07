@@ -61,21 +61,23 @@ struct SeedStation: Decodable {
 
 // App-Version an einer Stelle. Wird auch in der Info.plist gespiegelt.
 enum AppInfo {
-    static let version = "1.10.21"
+    static let version = "1.10.22"
     static let streamUserAgent = "MuckeBaby/\(version)"
 }
 
 enum JSONFileRecovery {
-    // Nur eine fehlende Datei gilt als leer. Beschädigte Inhalte müssen vor
-    // jeder Neubefüllung gesichert sein; Lese-/Sicherungsfehler sperren Schreiben.
+    // Eine fehlende Datei oder eine erfolgreiche Quarantäne erlaubt einen Neustand.
+    // Lese- und Sicherungsfehler werden weitergegeben.
     static func load<Value: Decodable>(_ type: Value.Type, from url: URL,
-                                       decoder: JSONDecoder = JSONDecoder()) throws -> Value? {
-        try loadSnapshot(type, from: url, decoder: decoder)?.value
+                                       decoder: JSONDecoder = JSONDecoder(),
+                                       onQuarantine: () -> Void = {}) throws -> Value? {
+        try loadSnapshot(type, from: url, decoder: decoder, onQuarantine: onQuarantine)?.value
     }
 
     static func loadSnapshot<Value: Decodable>(_ type: Value.Type, from url: URL,
                                                decoder: JSONDecoder = JSONDecoder(),
-                                               validate: (Data) throws -> Void = { _ in }) throws -> (value: Value, data: Data)? {
+                                               validate: (Data) throws -> Void = { _ in },
+                                               onQuarantine: () -> Void = {}) throws -> (value: Value, data: Data)? {
         let data: Data
         do {
             data = try Data(contentsOf: url)
@@ -89,6 +91,7 @@ enum JSONFileRecovery {
             let date = ISO8601DateFormatter().string(from: Date()).prefix(10)
             let backup = url.appendingPathExtension("broken-\(date)-\(UUID().uuidString)")
             try FileManager.default.moveItem(at: url, to: backup)
+            onQuarantine()
             return nil
         }
     }

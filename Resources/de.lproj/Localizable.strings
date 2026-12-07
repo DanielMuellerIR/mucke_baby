@@ -83,6 +83,10 @@
 "Gesamten Verlauf löschen" = "Gesamten Verlauf löschen";
 "Gesamten Verlauf endgültig löschen?" = "Gesamten Verlauf endgültig löschen?";
 "Alle Einträge im Verlauf werden endgültig gelöscht. Aufnahmen bleiben erhalten." = "Alle Einträge im Verlauf werden endgültig gelöscht. Aufnahmen bleiben erhalten.";
+"Verlauf nicht geladen. Neue Titel werden nur vorübergehend angezeigt." = "Verlauf nicht geladen. Neue Titel werden nur vorübergehend angezeigt.";
+"Verlauf konnte nicht gespeichert werden." = "Verlauf konnte nicht gespeichert werden.";
+"Beschädigter Verlauf gesichert" = "Beschädigter Verlauf gesichert";
+"Die bisherige Datei bleibt als „verlauf.json.broken-…“ im App-Datenordner erhalten. Neue Titel werden in einer neuen Verlaufsdatei gespeichert." = "Die bisherige Datei bleibt als „verlauf.json.broken-…“ im App-Datenordner erhalten. Neue Titel werden in einer neuen Verlaufsdatei gespeichert.";
 "Verlauf-Optionen" = "Verlauf-Optionen";
 "Verlauf ausblenden" = "Verlauf ausblenden";
 "Noch nichts gehört." = "Noch nichts gehört.";
