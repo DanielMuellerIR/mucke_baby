@@ -3,6 +3,13 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 1.10.23 — 2026-12-08
+
+- Linux übernimmt den Aufnahmewunsch nach einer geplanten Wiederverbindung.
+  Das Einschalten im Wartefenster startet keine zusätzliche Streamverbindung.
+- Die Linux-CLI gibt bei geschlossener Pipe verlässliche Exit-Codes zurück.
+  `--help-all` funktioniert ohne grafische Sitzung.
+
 ## 1.10.22 — 2026-12-07
 
 - macOS shows failures to load or save listening history. A failed deletion

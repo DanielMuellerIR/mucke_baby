@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
+#include <csignal>
 #include <cstdio>
 #include <unistd.h>
 
@@ -26,10 +27,7 @@ bool stationIDIsValid(const QString &id) {
 QByteArray json(const QJsonObject &value) { return QJsonDocument(value).toJson(QJsonDocument::Compact); }
 QJsonObject error(const QString &code) { return {{"error", code}}; }
 int printJSON(const QJsonObject &value, int status) {
-    const auto bytes = json(value) + '\n';
-    auto *output = status == 0 ? stdout : stderr;
-    if (std::fwrite(bytes.constData(), 1, size_t(bytes.size()), output) != size_t(bytes.size())) return 1;
-    return std::fflush(output) == 0 ? status : 1;
+    return writeCLIOutput(json(value) + '\n', status);
 }
 
 bool matches(const QString &text, const QString &query) {
@@ -62,7 +60,16 @@ QString controlSocketName(const QString &dataDir) {
     return QStringLiteral("mucke-baby-%1-%2").arg(getuid()).arg(QString::fromLatin1(digest));
 }
 
+int writeCLIOutput(const QByteArray &bytes, int status) {
+    auto *output = status == 0 ? stdout : stderr;
+    const auto size = size_t(bytes.size());
+    const bool written = std::fwrite(bytes.constData(), 1, size, output) == size
+        && std::fflush(output) == 0;
+    return status == 0 && !written ? 1 : status;
+}
+
 int runCLI(int argc, char **argv) {
+    std::signal(SIGPIPE, SIG_IGN);
     QCoreApplication app(argc, argv);
     const auto args = app.arguments().mid(1);
     QJsonObject request{{"cli", 1}};

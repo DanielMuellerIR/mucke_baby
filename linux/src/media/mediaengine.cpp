@@ -412,6 +412,13 @@ public:
         });
     }
     void startReader(QUrl url) {
+        if (playbackRetry.pending()) return;
+        if (reader) {
+            abortReply(reader);
+            parser.reset();
+            endHistoryReception();
+            recorder.finish();
+        }
         audioOnlyReader = false;
         if (MediaPrivate::isHLS({}, url)) { recordOverride = germanOrEnglish("HLS-Aufnahme nicht verfügbar", "HLS recording unavailable"); if (pendingShiftStart) { setShiftStatus(recordOverride); startDirectOutput(); } return; }
         QNetworkRequest request(url); request.setTransferTimeout(20000); request.setMaximumRedirectsAllowed(5);
@@ -442,8 +449,8 @@ public:
             if (outputFromBuffer || outputExpired) { expireOutput(phaseMessage(MediaPrivate::BufferPhase::Closed)); return; }
             if (pendingShiftStart) { setShiftStatus(germanOrEnglish("Timeshift-Empfang fehlgeschlagen; Live-Wiedergabe wird verwendet", "Timeshift reception failed; using live playback")); shiftBuffer.reset(); startDirectOutput(); }
             publish();
-            if (readerRetryCount < 3) {
-                static const int delays[] = {2000, 5000, 15000}; const int delay = delays[readerRetryCount++];
+            if (const int delay = MediaPrivate::PlaybackRetry::delayForAttempt(readerRetryCount); delay > 0) {
+                ++readerRetryCount;
                 QTimer::singleShot(delay, this, [this, current] { if (current == receptionGeneration && !reader && !state.previewActive && state.state != PlaybackState::Stopped && state.state != PlaybackState::Error) startReader(resolvedURL); });
             }
         });
@@ -532,7 +539,10 @@ public:
     }
     void setRecording(bool value) {
         state.recordRequested = value; recorder.setEnabled(value);
-        if (value && recorder.needsFreshHeader() && !state.previewActive && (state.state == PlaybackState::Playing || state.state == PlaybackState::Buffering)) {
+        // Der anstehende Reconnect übernimmt den Aufnahmewunsch beim neuen Empfang.
+        const bool startRecordingReception = value && !state.previewActive && !playbackRetry.pending()
+            && (state.state == PlaybackState::Playing || state.state == PlaybackState::Buffering);
+        if (startRecordingReception && recorder.needsFreshHeader()) {
             ++receptionGeneration; abortReply(reader); parser.reset();
             endHistoryReception();
             sessionID = uniqueID(); recorder.beginSession(station.name, sessionID); startReader(resolvedURL);
@@ -540,7 +550,7 @@ public:
         if (!value && audioOnlyReader && reader && !shiftBuffer && aacProbeStage == AACProbeStage::None) {
             abortReply(reader); parser.reset();
             endHistoryReception();
-        } else if (value && !reader && !resolvedURL.isEmpty() && !state.previewActive && (state.state == PlaybackState::Playing || state.state == PlaybackState::Buffering)) startReader(resolvedURL);
+        } else if (startRecordingReception && !reader && !resolvedURL.isEmpty()) startReader(resolvedURL);
         publish();
     }
     void setTimeshift(bool enabled) {

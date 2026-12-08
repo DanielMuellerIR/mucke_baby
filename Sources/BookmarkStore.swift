@@ -97,17 +97,15 @@ final class BookmarkStore: ObservableObject {
                 adoptImport(imported.entries, data: data, pending: recovery.pending, notice: recovery.notice)
                 return
             }
-            let existed = FileManager.default.fileExists(atPath: fileURL.path)
             if let loaded = try JSONFileRecovery.loadSnapshot(BookmarkDocument.self, from: fileURL,
                                                               decoder: ExchangeCodec.dateDecoder(), validate: { data in
                 if let header = try? JSONDecoder().decode(Header.self, from: data), ![1, 2, 3].contains(header.formatVersion) {
                     throw BookmarkLoadVersionError.unsupported
                 }
+            }, onQuarantine: {
+                notice = String(localized: "Die beschädigte Merkliste wurde separat gesichert. Eine neue Liste kann angelegt werden.")
             }) {
                 entries = loaded.value.entries; diskData = loaded.data
-            }
-            if existed, !FileManager.default.fileExists(atPath: fileURL.path) {
-                notice = String(localized: "Die beschädigte Merkliste wurde separat gesichert. Eine neue Liste kann angelegt werden.")
             }
         } catch BookmarkLoadVersionError.unsupported {
             isReadOnly = true

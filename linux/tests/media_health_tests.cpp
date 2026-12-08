@@ -15,6 +15,9 @@ int main() {
     for (qint64 now = 607000; now < 666000; now += 1000) { health.progress(now); check(!health.tick(now).renewBudget, "Progress interruption restarts stability interval"); }
     health.progress(666000); check(health.tick(666000).renewBudget, "Fresh uninterrupted60s restores budget");
     PlaybackRetry retry;
+    check(PlaybackRetry::delayForAttempt(0) == 2000 && PlaybackRetry::delayForAttempt(1) == 5000
+          && PlaybackRetry::delayForAttempt(2) == 15000 && PlaybackRetry::delayForAttempt(3) == 0,
+          "Reader and playback share the bounded retry delays");
     check(retry.schedule() == 2000 && retry.pending(), "First retry starts with short delay");
     retry.cancel();
     check(!retry.begin() && !retry.pending(), "Switching back to Live cancels a pending retry");

@@ -26,12 +26,18 @@ private:
 
 class PlaybackRetry {
 public:
+    static int delayForAttempt(int attempt) {
+        constexpr int delays[] = {2000, 5000, 15000};
+        return attempt >= 0 && attempt < int(sizeof(delays) / sizeof(*delays)) ? delays[attempt] : 0;
+    }
+
     bool pending() const { return scheduled; }
     int schedule() {
-        constexpr int delays[] = {2000, 5000, 15000};
-        if (scheduled || started == 3) return 0;
+        if (scheduled) return 0;
+        const int delay = delayForAttempt(started);
+        if (delay == 0) return 0;
         scheduled = true;
-        return delays[started];
+        return delay;
     }
     bool begin() {
         if (!scheduled) return false;

@@ -30,6 +30,7 @@
 #include <QUrl>
 #include <QTranslator>
 #include <QLibraryInfo>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -92,15 +93,17 @@ void configureParser(QCommandLineParser &parser) {
 }
 int main(int argc,char **argv) {
     if (argc > 1 && argv[1][0] != '-') return runCLI(argc, argv);
-    if (argc == 2 && (std::strcmp(argv[1], "-h") == 0 || std::strcmp(argv[1], "--help") == 0 ||
-                      std::strcmp(argv[1], "-v") == 0 || std::strcmp(argv[1], "--version") == 0)) {
+    const bool version = argc == 2 && (std::strcmp(argv[1], "-v") == 0 || std::strcmp(argv[1], "--version") == 0);
+    if (argc == 2 && (version || std::strcmp(argv[1], "-h") == 0 || std::strcmp(argv[1], "--help") == 0 ||
+                      std::strcmp(argv[1], "--help-all") == 0)) {
+        std::signal(SIGPIPE, SIG_IGN);
         QCoreApplication app(argc, argv);
         QCoreApplication::setApplicationName(QStringLiteral("MuckeBaby"));
         QCoreApplication::setApplicationVersion(QStringLiteral(MUCKE_VERSION));
+        if (version) return writeCLIOutput(QByteArrayLiteral("MuckeBaby " MUCKE_VERSION "\n"), 0);
         QCommandLineParser parser;
         configureParser(parser);
-        parser.process(app);
-        return 0;
+        return writeCLIOutput(parser.helpText().toLocal8Bit(), 0);
     }
     QApplication app(argc,argv);
     QCoreApplication::setApplicationName(QStringLiteral("MuckeBaby"));

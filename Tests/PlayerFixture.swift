@@ -12,7 +12,7 @@ final class SongHistory {
     func closeCurrent(at: Date = Date()) { closedAt = at }
     func beginSession(station: String, at: Date, sessionID: UUID?) { entries.append(FixtureSongEntry(start: at, station: station)) }
     func note(station: String, raw: String, at: Date = Date(), sessionID: UUID?) {}
-    func remove(olderThan: Date) {}
+    func remove(olderThan: Date) -> Bool { true }
 }
 final class Recorder {
     var onLowDisk: (() -> Void)?

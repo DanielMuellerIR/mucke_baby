@@ -92,6 +92,7 @@ def main():
         audio = tone.read_bytes()
         connections = []
         finished = threading.Event()
+        retry_audio = threading.Event()
         class Stream(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_args):
                 pass
@@ -102,7 +103,7 @@ def main():
                 self.send_header('icy-metaint', '4096')
                 self.send_header('Connection', 'close')
                 self.end_headers()
-                if self.path == '/blocked':
+                if self.path == '/blocked' or (self.path == '/retry' and not retry_audio.is_set()):
                     finished.wait(20)
                     return
                 offset = 0
@@ -149,10 +150,22 @@ def main():
             assert result.returncode == expected, (args, result.stdout, result.stderr)
             return json.loads(result.stdout if expected == 0 else result.stderr)
 
-        for flag, text in [('--help', b'Usage:'), ('-h', b'Usage:'),
+        def closed_pipe_cli(*args, stream='stdout', expected):
+            read_fd, write_fd = os.pipe()
+            os.close(read_fd)
+            with os.fdopen(write_fd, 'wb') as closed_pipe:
+                options = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
+                options[stream] = closed_pipe
+                result = subprocess.run([binary, *args], env=cli_env, timeout=6, **options)
+            assert result.returncode == expected, (args, stream, result.returncode)
+
+        for flag, text in [('--help', b'Usage:'), ('--help-all', b'Usage:'), ('-h', b'Usage:'),
                            ('--version', b'MuckeBaby '), ('-v', b'MuckeBaby ')]:
             result = subprocess.run([binary, flag], env=cli_env, capture_output=True, timeout=6, check=True)
             assert text in result.stdout, (flag, result.stdout)
+        closed_pipe_cli('--help-all', expected=1)
+        closed_pipe_cli('--version', expected=1)
+        closed_pipe_cli('find', '--name', '', stream='stderr', expected=2)
         assert public_cli('current-title', expected=1) == {'error': 'app_unavailable'}
         assert public_cli('find', '--name', '', expected=2) == {'error': 'invalid_arguments'}
         assert public_cli('find', '--group', 'é' * 2049, expected=2) == {'error': 'invalid_arguments'}
@@ -193,6 +206,8 @@ def main():
             with open('/dev/full', 'wb') as output:
                 result = subprocess.run([binary, 'current-title'], env=cli_env, stdout=output, timeout=6)
             assert result.returncode == 1
+            closed_pipe_cli('current-title', expected=1)
+            results['tests'].append('headless-help-all-and-closed-cli-output-pipes')
             assert public_cli('find', '--name', 'missing') == {'stations': []}
             matches = public_cli('find', '--name', 'BJÖRK')
             assert matches == public_cli('find', '--group', 'SPÄT') == {'stations': [
@@ -291,6 +306,19 @@ def main():
             wait_for(lambda: state()['state'] == 'stopped', 1)
             results['blockedStopSeconds'] = round(time.monotonic() - stopped_at, 3)
             results['tests'].append('blocked-stream-stop-under-one-second')
+            cli('--play', 'http://127.0.0.1:%d/retry' % server.server_port)
+            wait_for(lambda: state()['error'] in ('Verbindung wird wiederhergestellt…', 'Reconnecting…'), 22)
+            retry_connections = connections.count('/retry')
+            cli('--recording', 'on')
+            wait_for(lambda: state()['recordRequested'], 1)
+            time.sleep(.25)
+            assert connections.count('/retry') == retry_connections, 'Aufnahmetoggle startete Empfang im Reconnect-Backoff'
+            retry_audio.set()
+            wait_for(lambda: state()['state'] == 'playing' and state()['recordActive'], 14)
+            cli('--recording', 'off')
+            cli('--stop')
+            wait_for(lambda: state()['state'] == 'stopped' and not state()['recordActive'], 2)
+            results['tests'].append('recording-toggle-waits-for-playback-reconnect')
             results['idle'] = metrics(app.pid, 5)
             dbus('org.mpris.MediaPlayer2', 'Quit')
             assert app.wait(timeout=8) == 0
