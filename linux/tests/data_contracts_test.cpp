@@ -1,11 +1,16 @@
 #include "../src/data/librarystore.h"
 #include "../src/data/codec_p.h"
+#include "data_fixture_p.h"
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <QFile>
 #include <QDir>
 #include <QDate>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 #include <QJsonArray>
 #include <QTextStream>
 #include <limits>
@@ -152,8 +157,7 @@ int main(int argc, char **argv) {
         write(fixture, bytes(example(3)));
         const auto root = tmp.filePath("data");
         QDir().mkpath(root);
-        write(root + "/library.json", "{\"format\":\"mucke-baby-linux-library\",\"formatVersion\":1,"
-                                      "\"stations\":[],\"groups\":[],\"bookmarks\":[]}");
+        write(root + "/library.json", bytes(DataTest::emptyLibrary()));
         LibraryStore store(root);
         check(store.load(), "empty store loads");
         auto preview = store.previewImport(fixture);
@@ -234,7 +238,7 @@ int main(int argc, char **argv) {
         {
             const auto r = tmp.filePath("unknown");
             QDir().mkpath(r);
-            write(r + "/library.json", "{\"format\":\"mucke-baby-linux-library\",\"formatVersion\":999}");
+            write(r + "/library.json", bytes(DataTest::emptyLibrary(999)));
             LibraryStore unknown(r);
             check(!unknown.load(), "unknown local version blocked");
             check(read(r + "/library.json").contains("999"), "unknown version retained");
@@ -257,13 +261,52 @@ int main(int argc, char **argv) {
             check(!store.exportLibrary(record), "recording export protected");
             check(read(record) == "existing audio", "recording contents retained");
             const auto hardlink = tmp.filePath("linked-library.json");
+#ifdef Q_OS_WIN
+            const auto existing = QDir::toNativeSeparators(root + "/library.json");
+            const auto linked = QDir::toNativeSeparators(hardlink);
+            check(CreateHardLinkW(linked.toStdWString().c_str(), existing.toStdWString().c_str(), nullptr) != 0,
+                  "hardlink fixture");
+#else
             check(::link(QFile::encodeName(root + "/library.json").constData(),
                          QFile::encodeName(hardlink).constData()) == 0,
                   "hardlink fixture");
+#endif
             check(!store.exportLibrary(hardlink), "hardlink export protected");
             check(!store.saveSettings({{"quickSlots", QJsonArray{QJsonValue::Null}}}), "slot count guarded");
             check(!store.saveSettings({{"recordingEnabled", "yes"}}), "recording preference type guarded");
         }
+#ifdef Q_OS_WIN
+        {
+            const auto recovery = tmp.filePath("index-recovery");
+            const auto index = recovery + "/library.json";
+            const auto oldIndex = recovery + "/.mucke-library.json.previous";
+            check(QDir().mkpath(recovery), "create recovery fixture");
+            write(index, bytes(DataTest::emptyLibrary()));
+            s.name = "Previous generation";
+            {
+                LibraryStore writer(recovery);
+                check(writer.load() && writer.saveStation(s), "write recoverable generation");
+                s.name = "Current generation";
+                check(writer.saveStation(s), "write current generation");
+            }
+            const auto previous = read(oldIndex);
+            check(QFile::remove(index), "simulate interruption between index renames");
+            LibraryStore recovered(recovery);
+            check(recovered.load() && recovered.stations().size() == 1
+                      && recovered.stations().first().name == "Previous generation",
+                  "previous generation recovered");
+            s.name = "After recovery";
+            check(recovered.saveStation(s) && read(oldIndex) == previous,
+                  "publish after recovery preserves previous generation");
+
+            const auto current = read(index);
+            check(QFile::rename(index, index + ".original"), "move current generation aside");
+            write(index, current);
+            s.name = "Must not replace identical bytes";
+            check(!recovered.saveStation(s) && read(index) == current && read(index + ".original") == current,
+                  "same bytes at a different file identity cannot be replaced");
+        }
+#endif
         {
             auto legacy = example()["stations"];
             legacy[0].erase("id");

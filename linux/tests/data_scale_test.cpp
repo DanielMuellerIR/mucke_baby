@@ -1,5 +1,6 @@
 #include "../src/data/librarystore.h"
 #include "../src/data/codec_p.h"
+#include "data_fixture_p.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFile>
@@ -8,6 +9,10 @@
 #include <QTextStream>
 #include <limits>
 #include <stdexcept>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <psapi.h>
+#endif
 using namespace Mucke;
 using namespace Mucke::DataCodec;
 namespace {
@@ -23,6 +28,13 @@ void write(const QString &path, const QByteArray &data) {
     check(file.open(QIODevice::WriteOnly) && file.write(data) == data.size(), "fixture write");
 }
 qint64 processMemory(const QString &field) {
+#ifdef Q_OS_WIN
+    PROCESS_MEMORY_COUNTERS counters{};
+    counters.cb = DWORD(sizeof(counters));
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, counters.cb))
+        return -1;
+    return field == "VmHWM" ? qint64(counters.PeakWorkingSetSize) : qint64(counters.WorkingSetSize);
+#else
     QFile status("/proc/self/status");
     if (!status.open(QIODevice::ReadOnly))
         return -1;
@@ -33,6 +45,7 @@ qint64 processMemory(const QString &field) {
         }
     }
     return -1;
+#endif
 }
 QJsonObject timedPreview(LibraryStore &store, const QString &path, const QString &label) {
     QElapsedTimer elapsed;
@@ -111,8 +124,7 @@ int main(int argc, char **argv) {
         check(directory.isValid(), "temporary directory");
         const auto root = directory.filePath("data");
         QDir().mkpath(root);
-        write(root + "/library.json", "{\"format\":\"mucke-baby-linux-library\",\"formatVersion\":1,"
-                                      "\"stations\":[],\"groups\":[],\"bookmarks\":[]}");
+        write(root + "/library.json", bytes(DataTest::emptyLibrary()));
         LibraryStore store(root);
         check(store.load(), "empty store load");
         auto document = maximumLibrary();
@@ -191,9 +203,7 @@ int main(int argc, char **argv) {
         {
             const auto matchingRoot = directory.filePath("matching");
             QDir().mkpath(matchingRoot);
-            write(matchingRoot + "/library.json",
-                  "{\"format\":\"mucke-baby-linux-library\",\"formatVersion\":1,\"stations\":[],\"groups\":[]"
-                  ",\"bookmarks\":[]}");
+            write(matchingRoot + "/library.json", bytes(DataTest::emptyLibrary()));
             LibraryStore matching(matchingRoot);
             check(matching.load(), "matching store load");
             Json local = {{"format", "mucke-baby-library"},

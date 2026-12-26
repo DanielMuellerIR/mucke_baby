@@ -1,5 +1,6 @@
 #include "../src/data/librarystore.h"
 #include "../src/data/codec_p.h"
+#include "data_fixture_p.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -32,8 +33,7 @@ QByteArray digest(const QString &path) {
 }
 void emptyLibrary(const QString &root) {
     QDir().mkpath(root);
-    write(root + "/library.json", "{\"format\":\"mucke-baby-linux-library\",\"formatVersion\":1,\"stations\":"
-                                  "[],\"groups\":[],\"bookmarks\":[]}");
+    write(root + "/library.json", bytes(DataTest::emptyLibrary()));
 }
 QString fixtureID(int number) {
     return QString("00000000-0000-4000-8000-%1").arg(number, 12, 10, QLatin1Char('0'));
