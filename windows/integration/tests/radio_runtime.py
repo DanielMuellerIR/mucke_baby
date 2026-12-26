@@ -28,12 +28,17 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def make_audio(ffmpeg, root, hls):
+def make_audio(ffmpeg, root, hls, timeshift=False):
     command = [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-f", "lavfi",
                "-i", "sine=frequency=440:sample_rate=48000"]
-    mp3 = root / "tone.mp3"
-    subprocess.run([*command, "-t", "24", "-c:a", "libmp3lame", "-b:a", "128k",
-                    "-write_xing", "0", "-id3v2_version", "0", str(mp3)], check=True, timeout=30)
+    def mp3(bitrate):
+        path = root / f"tone-{bitrate}.mp3"
+        subprocess.run([*command, "-t", "24", "-c:a", "libmp3lame", "-b:a", f"{bitrate}k",
+                        "-write_xing", "0", "-id3v2_version", "0", str(path)], check=True, timeout=30)
+        return path.read_bytes()
+
+    audio = mp3(128)
+    alternate = mp3(96) if timeshift else None
     files = {}
     if hls:
         directory = root / "hls"
@@ -43,16 +48,18 @@ def make_audio(ffmpeg, root, hls):
                         "-hls_segment_filename", str(directory / "test%03d.ts"),
                         str(directory / "live.m3u8")], check=True, timeout=30)
         files = {f"/hls/{file.name}": file.read_bytes() for file in directory.iterdir()}
-    return mp3.read_bytes(), files
+    return audio, files, alternate
 
 
 class RadioFixture(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, audio, hls):
+    def __init__(self, audio, hls, alternate=None):
         super().__init__(("127.0.0.1", 0), RadioHandler)
         self.audio = audio
         self.hls = hls
+        self.alternate = alternate
+        self.switch_bitrate = threading.Event()
         self.titles = {"/a": SONG_A, "/b": SONG_B, "/buffer": "Testton - Puffer"}
         self.active = Counter()
         self.requests = Counter()
@@ -120,7 +127,16 @@ class RadioHandler(http.server.BaseHTTPRequestHandler):
         audio = self.server.audio
         cycle = audio + audio[:CHUNK]
         offset = 0
+        pace = BYTES_PER_SECOND
         while not self.server.finish.is_set():
+            # 128-kbit/s-MPEG-1-Layer-III-Frames bei 48 kHz sind genau 384 Byte lang.
+            # Der Wechsel bleibt an einer Framegrenze und ändert weder Codec noch Abtastrate.
+            if (path == "/buffer" and pace == BYTES_PER_SECOND and self.server.switch_bitrate.is_set()
+                    and offset % 384 == 0):
+                audio = self.server.alternate
+                cycle = audio + audio[:CHUNK]
+                offset = 0
+                pace = 12000
             packet = cycle[offset:offset + CHUNK]
             if icy:
                 text = f"StreamTitle='{self.server.title(path)}';".encode("utf-8")
@@ -128,7 +144,7 @@ class RadioHandler(http.server.BaseHTTPRequestHandler):
                 packet += bytes([blocks]) + text.ljust(blocks * 16, b"\0")
             self.wfile.write(packet)
             offset = (offset + CHUNK) % len(audio)
-            self.server.finish.wait(CHUNK / BYTES_PER_SECOND)
+            self.server.finish.wait(CHUNK / pace)
 
     def serve_hls(self, path):
         data = self.server.hls[path]
@@ -281,8 +297,13 @@ def check_timeshift(binary, root, radio, timeout):
         app.wait("Puffer wächst während der Pause", lambda s: s["state"] == "paused" and
                  s["bufferSeconds"] > paused["bufferSeconds"] + 0.3)
         app.command("--pause")
-        app.wait("Fortsetzen aus dem Puffer", lambda s: s["state"] == "playing" and s["timeshiftAvailable"])
+        buffered = app.wait("Fortsetzen aus dem Puffer", lambda s: s["state"] == "playing" and s["timeshiftAvailable"])
         require(radio.connections("/buffer")[0] == requests, "Fortsetzen hat den Empfang neu geöffnet")
+        radio.switch_bitrate.set()
+        live = app.wait("Automatischer Live-Wechsel nach später MP3-Bitratenänderung",
+                        lambda s: s["state"] == "playing" and not s["timeshiftAvailable"] and
+                        s["bufferSeconds"] == 0 and radio.connections("/buffer")[0] > requests)
+        require(live["stationID"] == buffered["stationID"], "Live-Fallback hat den aktiven Sender geändert")
         app.stop()
         app.wait("Pufferempfang geschlossen", lambda s: radio.connections("/buffer")[1] == 0)
 
@@ -316,8 +337,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="Mucke Radio Test ") as temporary:
         root = Path(temporary)
         require(shutil.disk_usage(root).free > 10 * 1024**3, "Der Aufnahmetest benötigt über 10 GiB freien Platz")
-        audio, hls = make_audio(ffmpeg, root, options.hls)
-        with RadioFixture(audio, hls) as radio:
+        audio, hls, alternate = make_audio(ffmpeg, root, options.hls, options.timeshift)
+        with RadioFixture(audio, hls, alternate) as radio:
             server = threading.Thread(target=radio.serve_forever, daemon=True)
             server.start()
             try:

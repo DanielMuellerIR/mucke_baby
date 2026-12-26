@@ -366,7 +366,11 @@ public:
                 }
                 return;
             }
-            if (outputFromBuffer) { expireOutput(germanOrEnglish("Timeshift-Ausgabe beendet; zum Fortsetzen Live drücken", "Timeshift output ended; press Live to resume")); return; }
+            if (outputFromBuffer) {
+                if (fallbackUnsupportedBuffer()) return;
+                expireOutput(germanOrEnglish("Timeshift-Ausgabe beendet; zum Fortsetzen Live drücken", "Timeshift output ended; press Live to resume"));
+                return;
+            }
             scheduleRetry();
         } else if (type == libvlc_MediaPlayerPaused) { state.state = PlaybackState::Paused; publish(); }
     }
@@ -469,7 +473,9 @@ public:
         connect(reply, &QNetworkReply::readyRead, this, [this, reply, current] { drainReader(reply, current); });
         connect(reply, &QNetworkReply::finished, this, [this, reply, current] {
             if (current != receptionGeneration || reply != reader) return;
-            drainReader(reply, current); reader = nullptr; reply->deleteLater(); parser.reset(); recorder.finish();
+            drainReader(reply, current);
+            if (current != receptionGeneration || reply != reader) return;
+            reader = nullptr; reply->deleteLater(); parser.reset(); recorder.finish();
             if (shiftBuffer) shiftBuffer->endReception();
             endHistoryReception();
             if (outputFromBuffer || outputExpired) { expireOutput(phaseMessage(MediaPrivate::BufferPhase::Closed)); return; }
@@ -485,14 +491,17 @@ public:
         if (current != receptionGeneration || reply != reader || !parser) return;
         // Pro Event höchstens 256 KiB verarbeiten, damit Stop und Timer auch bei schnellen Servern drankommen.
         for (int i = 0; i < 8 && reply->bytesAvailable() > 0; ++i) {
+            bool bufferRejected = false;
             parsingAudio = true;
-            parser->feed(reply->read(32768), [this](const QByteArray &audio) {
+            parser->feed(reply->read(32768), [this, &bufferRejected](const QByteArray &audio) {
                 recorder.audio(audio);
                 const QDateTime now = QDateTime::currentDateTimeUtc();
                 if (aacProbeStage != AACProbeStage::None) collectAACProbe(audio, now);
-                else if (shiftBuffer && state.timeshiftEnabled) shiftBuffer->append(audio, now);
+                else if (shiftBuffer && state.timeshiftEnabled && !shiftBuffer->append(audio, now)) bufferRejected = true;
             }, [this](const QString &title) { receiveTitle(title); });
             parsingAudio = false;
+            // Die Parser-Callbacks dürfen den laufenden Parser nicht freigeben.
+            if (bufferRejected) fallbackUnsupportedBuffer();
             if (!parser || current != receptionGeneration || reply != reader) return;
         }
         if (reply->bytesAvailable() > 0) QTimer::singleShot(0, this, [this, reply, current] { drainReader(reply, current); });
@@ -726,6 +735,26 @@ public:
         if (visualizationRequested) monitor->setActive(true);
         return true;
     }
+    bool fallbackUnsupportedBuffer() {
+#ifdef Q_OS_WIN
+        // Der Leser kann bei Unsupported sofort ein VLC-Endereignis melden.
+        // Echte Decoderfehler und eine bestehende Pause behalten ihren bisherigen Pfad.
+        if (outputFromBuffer && !state.timeshiftPaused && shiftBuffer) {
+            const auto view = shiftBuffer->view();
+            if (view.phase == MediaPrivate::BufferPhase::Unsupported) {
+                setShiftStatus(bufferMessage(view));
+                shiftBuffer->close();
+                shiftBuffer.reset();
+                state.delaySeconds = state.bufferSeconds = 0;
+                startDirectOutput();
+                stopUnneededAudioReader();
+                publish();
+                return true;
+            }
+        }
+#endif
+        return false;
+    }
     void updateTimeshift() {
         if (aacProbeStage != AACProbeStage::None) {
             if (aacProbeClock.elapsed() > 2000) failAACProbe(germanOrEnglish("AAC-Decoderprüfung hat das Zeitlimit überschritten; Live-Wiedergabe wird verwendet", "AAC decoder verification timed out; playing live"));
@@ -740,15 +769,7 @@ public:
         state.bufferSeconds = std::max(0.0, view.live - view.oldest);
         const bool ready = view.phase == MediaPrivate::BufferPhase::Ready;
         state.timeshiftAvailable = ready && !outputExpired;
-#ifdef Q_OS_WIN
-        // Kann auch erst nach dem Start des Lesers auftreten. Eine Pause
-        // bleibt erhalten, bis der Nutzer selbst zurück zu Live wechselt.
-        if (outputFromBuffer && !state.timeshiftPaused && view.phase == MediaPrivate::BufferPhase::Unsupported) {
-            setShiftStatus(bufferMessage(view)); shiftBuffer->close(); shiftBuffer.reset();
-            state.delaySeconds = state.bufferSeconds = 0;
-            startDirectOutput(); stopUnneededAudioReader(); publish(); return;
-        }
-#endif
+        if (view.phase == MediaPrivate::BufferPhase::Unsupported && fallbackUnsupportedBuffer()) return;
         if (pendingShiftStart && ready) playBuffer(shiftBuffer->readerLive());
         else if (pendingShiftStart && view.phase != MediaPrivate::BufferPhase::Warming) {
             setShiftStatus(bufferMessage(view)); shiftBuffer->close(); shiftBuffer.reset(); startDirectOutput(); stopUnneededAudioReader(); publish(); return;
