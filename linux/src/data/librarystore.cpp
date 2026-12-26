@@ -5,26 +5,58 @@
 #include "messages_p.h"
 #include <QCryptographicHash>
 #include <QDir>
-#include <QDirIterator>
+#include <QFile>
 #include <QFileInfo>
-#include <QLockFile>
-#include <QSaveFile>
 #include <QSet>
 #include <QMap>
 #include <QStandardPaths>
+#ifdef Q_OS_WIN
+#include "../i18n.h"
+#include "../../../windows/storage/ntfsdocument.h"
+#else
+#include <QDirIterator>
+#include <QLockFile>
+#include <QSaveFile>
 #include <sys/stat.h>
+#endif
 #include <functional>
 #include <algorithm>
 using namespace Mucke::DataCodec;
 namespace Mucke {
 namespace {
 constexpr qint64 historyByteLimit = 64LL * 1024 * 1024;
+#ifdef Q_OS_WIN
+constexpr auto localLibraryFormat = "mucke-baby-windows-library";
+
+QByteArray readNativeFile(const Ntfs::Handle &file, const Ntfs::FileStamp &stamp, qint64 limit) {
+    require(stamp && stamp.size <= limit, "The data file is not a regular file or is too large.");
+    QByteArray bytes("", 0);
+    bytes.resize(qsizetype(stamp.size));
+    require(Ntfs::readAll(file.get(), bytes.data(), size_t(bytes.size())), "The data file could not be read.");
+    return bytes;
+}
+
+std::wstring previousName(const QString &name) {
+    return (".mucke-" + name + ".previous").toStdWString();
+}
+#else
+constexpr auto localLibraryFormat = "mucke-baby-linux-library";
+#endif
 // Bekannte V3-Felder: höchstens 14.848 UTF-8-Textbytes, jeweils maximal doppelt
 // JSON-escaped, plus konservative 2.048 Bytes für UUIDs, Daten, Schlüssel und Layout.
 // Unbekannte Provenienzfelder bleiben erhalten; dafür gilt zusätzlich das exakte Dump-Limit.
 static_assert((2LL * (6400 + 8448) + 2048) * 2000 + 2 < historyByteLimit);
 QByteArray readFile(const QString &path, qint64 limit = 16 * 1024 * 1024) {
     QFileInfo info(path);
+#ifdef Q_OS_WIN
+    const auto directory = Ntfs::Directory::open(info.absolutePath().toStdWString());
+    require(bool(directory), "The data file could not be read.");
+    DWORD error = ERROR_SUCCESS;
+    const auto file = directory.openRead(info.fileName().toStdWString(), &error);
+    if (!file && Ntfs::absent(error))
+        return {};
+    return readNativeFile(file, Ntfs::stamp(file.get()), limit);
+#else
     if (!info.exists() && !info.isSymLink())
         return {};
     require(info.isFile() && !info.isSymLink() && info.size() <= limit,
@@ -34,14 +66,17 @@ QByteArray readFile(const QString &path, qint64 limit = 16 * 1024 * 1024) {
     auto b = f.read(limit + 1);
     require(b.size() <= limit && f.error() == QFileDevice::NoError, "The data file could not be read.");
     return b;
+#endif
 }
+#ifndef Q_OS_WIN
 bool saveFile(const QString &path, const QByteArray &b) {
     QSaveFile f(path);
     return f.open(QIODevice::WriteOnly) && f.write(b) == b.size() && f.commit();
 }
+#endif
 Json localDocument(const Library &l) {
     auto j = arrays(l);
-    j["format"] = "mucke-baby-linux-library";
+    j["format"] = localLibraryFormat;
     j["formatVersion"] = 1;
     return j;
 }
@@ -166,7 +201,13 @@ class LibraryStore::Impl {
     Library library;
     QVector<Track> history;
     QJsonObject settings;
+#ifdef Q_OS_WIN
+    Ntfs::Directory directory;
+    Ntfs::Handle lock;
+    QMap<QString, Ntfs::DocumentState> documents;
+#else
     std::unique_ptr<QLockFile> lock;
+#endif
     bool writable = false, historyWritable = false, settingsWritable = false;
     QByteArray libraryBytes, historyBytes, settingsBytes;
     struct Preview {
@@ -181,6 +222,38 @@ class LibraryStore::Impl {
         return false;
     }
     QString path(const QString &name) const { return QDir(dir).filePath(name); }
+    QByteArray read(const QString &name, qint64 limit = 16 * 1024 * 1024, bool remember = false) {
+#ifdef Q_OS_WIN
+        DWORD currentError = ERROR_SUCCESS, previousError = ERROR_SUCCESS;
+        const auto current = directory.openRead(name.toStdWString(), &currentError);
+        const auto previous = directory.openRead(previousName(name), &previousError);
+        const Ntfs::DocumentState state{Ntfs::stamp(current.get()), Ntfs::stamp(previous.get())};
+        require(current ? bool(state.current) : Ntfs::absent(currentError),
+                "The data file could not be read.");
+        require(previous ? bool(state.previous) : Ntfs::absent(previousError),
+                "The previous data file could not be read.");
+        if (remember)
+            documents.insert(name, state);
+        if (current)
+            return readNativeFile(current, state.current, limit);
+        if (previous)
+            return readNativeFile(previous, state.previous, limit);
+        return {};
+#else
+        Q_UNUSED(remember);
+        return readFile(path(name), limit);
+#endif
+    }
+    bool write(const QString &name, const QByteArray &bytes) {
+#ifdef Q_OS_WIN
+        auto &document = documents[name];
+        const auto temporary = (".mucke-" + name + '-' + newID() + ".tmp").toStdWString();
+        return Ntfs::replaceDocument(directory, name.toStdWString(), previousName(name), temporary,
+                                     document, bytes.constData(), size_t(bytes.size()));
+#else
+        return saveFile(path(name), bytes);
+#endif
+    }
     QByteArray fingerprint() const {
         // Jeder Bibliothekswechsel übernimmt den erfolgreich gespeicherten Bytebestand gemeinsam mit dem
         // Modell.
@@ -191,7 +264,7 @@ class LibraryStore::Impl {
             return fail(QObject::tr("The library is read-only. Check the file version, permissions and "
                                     "whether another instance is running."));
         try {
-            require(readFile(path("library.json")) == libraryBytes,
+            require(read("library.json") == libraryBytes,
                     "The library changed on disk. Reload it before saving.");
             if (!libraryBytes.isNull() && sameLibrary(next, library)) {
                 lastError.clear();
@@ -200,7 +273,7 @@ class LibraryStore::Impl {
             validateLibraryRecords(next);
             auto b = bytes(localDocument(next));
             require(b.size() <= 16 * 1024 * 1024, "The library is too large.");
-            if (!saveFile(path("library.json"), b))
+            if (!write("library.json", b))
                 return fail(QObject::tr("The library could not be saved."));
             library = next;
             libraryBytes = b;
@@ -214,7 +287,7 @@ class LibraryStore::Impl {
         if (!historyWritable)
             return fail(QObject::tr("Listening history is read-only."));
         try {
-            require(readFile(path("history.json"), historyByteLimit) == historyBytes,
+            require(read("history.json", historyByteLimit) == historyBytes,
                     "Listening history changed on disk.");
             require(next.size() <= 2000, "Listening history contains too many records.");
             Json a = Json::array();
@@ -222,7 +295,7 @@ class LibraryStore::Impl {
                 a.push_back(historyJson(t));
             auto b = bytes(a);
             require(b.size() <= historyByteLimit, "Listening history exceeds the 64 MiB limit.");
-            require(saveFile(path("history.json"), b), "Listening history could not be saved.");
+            require(write("history.json", b), "Listening history could not be saved.");
             history = next;
             historyBytes = b;
             emit q->historyChanged(addedID);
@@ -233,6 +306,31 @@ class LibraryStore::Impl {
     }
     QByteArray recover(const QString &name, bool &canWrite, std::function<void(const QByteArray &)> parse,
                        qint64 byteLimit = 16 * 1024 * 1024) {
+#ifdef Q_OS_WIN
+        // Wenn die aktuelle Generation beschädigt ist, bleibt sie unter einem
+        // eigenen Namen erhalten. Danach kann der Vorgänger geprüft werden.
+        for (int generation = 0; generation < 2; ++generation) {
+            const auto b = read(name, byteLimit, true);
+            if (b.isNull())
+                return b;
+            try {
+                parse(b);
+                return b;
+            } catch (const std::exception &) {
+                const auto backup = name + ".broken-" + QDate::currentDate().toString(Qt::ISODate) + "-" + newID();
+                auto &state = documents[name];
+                auto &expected = state.current ? state.current : state.previous;
+                const auto source = state.current ? name.toStdWString() : previousName(name);
+                auto file = directory.openFile(source, GENERIC_READ | DELETE, 0, OPEN_EXISTING);
+                require(canWrite && Ntfs::stamp(file.get()) == expected
+                            && Ntfs::publish(file.get(), directory, backup.toStdWString()),
+                        "Damaged data could not be backed up. The original file remains protected.");
+                expected = {};
+                fail(QObject::tr("Damaged data was backed up as %1.").arg(backup));
+            }
+        }
+        return {};
+#else
         auto b = readFile(path(name), byteLimit);
         if (b.isNull())
             return b;
@@ -247,6 +345,7 @@ class LibraryStore::Impl {
             fail(QObject::tr("Damaged data was backed up as %1.").arg(QFileInfo(backup).fileName()));
             return {};
         }
+#endif
     }
 };
 LibraryStore::LibraryStore(QString directory, QObject *parent)
@@ -270,28 +369,41 @@ bool LibraryStore::load() {
     d->lastError.clear();
     d->libraryBytes = {};
     d->writable = d->historyWritable = d->settingsWritable = false;
+#ifdef Q_OS_WIN
+    if (!d->directory) {
+        d->directory = Ntfs::Directory::open(QFileInfo(d->dir).absoluteFilePath().toStdWString(), true);
+        if (!d->directory)
+            return d->fail(germanOrEnglish("Der Datenordner muss auf einem sicheren lokalen NTFS-Laufwerk liegen.",
+                                          "The data directory must be on a safe local NTFS volume."));
+        d->dir = QDir::fromNativeSeparators(QString::fromStdWString(d->directory.path()));
+    }
+    if (!d->lock)
+        d->lock = d->directory.openFile(L".mucke-library.lock", GENERIC_READ, 0, OPEN_ALWAYS);
+    const bool locked = bool(d->lock);
+#else
     if (!QDir().mkpath(d->dir))
         return d->fail(tr("The data directory could not be created."));
     if (!d->lock)
         d->lock = std::make_unique<QLockFile>(d->path(".library.lock"));
     d->lock->setStaleLockTime(30000);
     const bool locked = d->lock->isLocked() || d->lock->tryLock(0);
+#endif
     d->writable = d->historyWritable = d->settingsWritable = locked;
     bool ok = true;
     try {
-        const auto existing = readFile(d->path("library.json"));
+        const auto existing = d->read("library.json", 16 * 1024 * 1024, true);
         if (!existing.isNull()) {
             try {
                 const auto j = Json::parse(existing.constData(), existing.constData() + existing.size());
                 if (j.is_object() && j.contains("formatVersion") &&
                     (!j["formatVersion"].is_number_integer() || j["formatVersion"] != 1 ||
-                     !j.contains("format") || j["format"] != "mucke-baby-linux-library")) {
+                     !j.contains("format") || j["format"] != localLibraryFormat)) {
                     d->writable = false;
                     ok = d->fail(tr("This library uses an unsupported version and remains unchanged."));
                 } else
                     d->libraryBytes = d->recover("library.json", d->writable, [&](const QByteArray &b) {
                         auto doc = Json::parse(b.constData(), b.constData() + b.size());
-                        require(requiredString(doc, "format") == "mucke-baby-linux-library");
+                        require(requiredString(doc, "format") == localLibraryFormat);
                         require(doc["formatVersion"] == 1);
                         require(doc.contains("groups") && doc.contains("bookmarks"));
                         d->library = parseLibrary(doc);
@@ -326,10 +438,12 @@ bool LibraryStore::load() {
             [&](const QByteArray &b) {
                 const auto a = Json::parse(b.constData(), b.constData() + b.size());
                 require(a.is_array());
+                QVector<Track> loaded;
                 for (const auto &v : a)
-                    d->history.append(parseHistory(v));
-                while (d->history.size() > 2000)
-                    d->history.removeFirst();
+                    loaded.append(parseHistory(v));
+                while (loaded.size() > 2000)
+                    loaded.removeFirst();
+                d->history = std::move(loaded);
             },
             historyByteLimit);
     } catch (const std::exception &e) {
@@ -456,10 +570,10 @@ bool LibraryStore::saveSettings(QJsonObject patch) {
     if (!d->settingsWritable)
         return d->fail(tr("Settings are read-only."));
     try {
-        require(readFile(d->path("settings.json")) == d->settingsBytes, "Settings changed on disk.");
+        require(d->read("settings.json") == d->settingsBytes, "Settings changed on disk.");
         const auto next = LibrarySettings::applyPatch(d->settings, std::move(patch));
         const auto b = LibrarySettings::encode(next);
-        require(saveFile(d->path("settings.json"), b), "Settings could not be saved.");
+        require(d->write("settings.json", b), "Settings could not be saved.");
         d->settings = next;
         d->settingsBytes = b;
         emit settingsChanged();
@@ -548,7 +662,7 @@ QJsonObject LibraryStore::previewImport(QString path) {
         return {};
     }
     try {
-        require(readFile(d->path("library.json")) == d->libraryBytes,
+        require(d->read("library.json") == d->libraryBytes,
                 "The library changed on disk. Reload it before importing.");
         d->previews.clear();
         auto draft = LibraryMerge::prepare(d->library, decodeExchange(readFile(path, 8 * 1024 * 1024)));
@@ -571,7 +685,7 @@ bool LibraryStore::applyImport(QJsonObject preview, QJsonObject choices) {
     try {
         const auto planIterator = d->previews.constFind(token);
         const auto &draft = planIterator.value();
-        require(draft.fingerprint == d->fingerprint() && readFile(d->path("library.json")) == d->libraryBytes,
+        require(draft.fingerprint == d->fingerprint() && d->read("library.json") == d->libraryBytes,
                 "The library changed after preview. Open a new preview.");
         if (!d->commit(LibraryMerge::apply(d->library, draft.plan, choices)))
             return false;
@@ -584,6 +698,44 @@ bool LibraryStore::applyImport(QJsonObject preview, QJsonObject choices) {
     }
 }
 namespace {
+#ifdef Q_OS_WIN
+bool protectedDestination(const Ntfs::Directory &target, const QStringList &directories) {
+    const auto canonical = QDir::fromNativeSeparators(QString::fromStdWString(target.path()));
+    for (const auto &directory : directories) {
+        const QFileInfo info(directory);
+        const auto guarded = Ntfs::Directory::open(info.absoluteFilePath().toStdWString());
+        auto root = guarded ? QString::fromStdWString(guarded.path()) : info.canonicalFilePath();
+        if (root.isEmpty())
+            root = QDir::cleanPath(info.absoluteFilePath());
+        root = QDir::fromNativeSeparators(root);
+        if (canonical.compare(root, Qt::CaseInsensitive) == 0
+            || canonical.startsWith(root.endsWith('/') ? root : root + '/', Qt::CaseInsensitive))
+            return true;
+    }
+    return false;
+}
+
+bool saveExport(const QString &path, const QByteArray &bytes, const QStringList &protectedRoots) {
+    const QFileInfo destination(path);
+    const auto parent = Ntfs::Directory::open(destination.absolutePath().toStdWString());
+    require(bool(parent), germanOrEnglish("Der Exportordner muss auf einem sicheren lokalen NTFS-Laufwerk liegen.",
+                                          "The export directory must be on a safe local NTFS volume.").toUtf8().constData());
+    require(!protectedDestination(parent, protectedRoots),
+            "Choose an export destination outside the application data and recording directories.");
+    const auto name = destination.fileName().toStdWString();
+    if (!Ntfs::validName(name))
+        return false;
+    const auto temporary = (".mucke-export-" + newID() + ".tmp").toStdWString();
+    auto file = parent.openFile(temporary, GENERIC_WRITE | DELETE, 0, CREATE_NEW);
+    if (!file)
+        return false;
+    const bool success = Ntfs::writeAll(file.get(), bytes.constData(), size_t(bytes.size()))
+        && FlushFileBuffers(file.get()) && Ntfs::publish(file.get(), parent, name);
+    if (!success)
+        Ntfs::remove(file.get());
+    return success;
+}
+#else
 bool protectedDestination(const QString &path, const QStringList &directories) {
     const QFileInfo target(path);
     QString canonical = target.canonicalFilePath();
@@ -614,6 +766,10 @@ bool protectedDestination(const QString &path, const QStringList &directories) {
     }
     return false;
 }
+bool saveExport(const QString &path, const QByteArray &bytes, const QStringList &) {
+    return saveFile(path, bytes);
+}
+#endif
 QString recordingDirectory(const QJsonObject &settings) {
     const auto configured = settings.value("recordingsDirectory").toString();
     if (!configured.isEmpty())
@@ -626,8 +782,11 @@ QString recordingDirectory(const QJsonObject &settings) {
 } // namespace
 bool LibraryStore::exportLibrary(QString path) {
     try {
-        require(!protectedDestination(path, {d->dir, recordingDirectory(d->settings)}),
+        const QStringList protectedRoots{d->dir, recordingDirectory(d->settings)};
+#ifndef Q_OS_WIN
+        require(!protectedDestination(path, protectedRoots),
                 "Choose an export destination outside the application data and recording directories.");
+#endif
         auto j = arrays(d->library);
         parseLibrary(j);
         j["format"] = "mucke-baby-library";
@@ -635,7 +794,7 @@ bool LibraryStore::exportLibrary(QString path) {
         j["exportedAt"] = timestamp(QDateTime::currentDateTimeUtc());
         auto b = bytes(j);
         require(b.size() <= 8 * 1024 * 1024, "The exchange file exceeds 8 MiB.");
-        require(saveFile(path, b), "The export could not be saved.");
+        require(saveExport(path, b, protectedRoots), "The export could not be saved.");
         return true;
     } catch (const std::exception &e) {
         return d->fail(QString::fromUtf8(e.what()));
@@ -643,8 +802,11 @@ bool LibraryStore::exportLibrary(QString path) {
 }
 bool LibraryStore::exportBookmarks(QString path, bool csv, const QStringList *selection) {
     try {
-        require(!protectedDestination(path, {d->dir, recordingDirectory(d->settings)}),
+        const QStringList protectedRoots{d->dir, recordingDirectory(d->settings)};
+#ifndef Q_OS_WIN
+        require(!protectedDestination(path, protectedRoots),
                 "Choose an export destination outside the application data and recording directories.");
+#endif
         const auto &bookmarks = d->library.bookmarks;
         QVector<qsizetype> indices;
         if (selection) {
@@ -739,7 +901,7 @@ bool LibraryStore::exportBookmarks(QString path, bool csv, const QStringList *se
             } else
                 text += fields.join('\n') + "\n\n";
         }
-        require(saveFile(path, text.toUtf8()), "The bookmark export could not be saved.");
+        require(saveExport(path, text.toUtf8(), protectedRoots), "The bookmark export could not be saved.");
         return true;
     } catch (const std::exception &e) {
         return d->fail(QString::fromUtf8(e.what()));

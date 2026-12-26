@@ -3,6 +3,10 @@
 #include <QByteArray>
 #include <QJsonArray>
 #include <functional>
+#include <memory>
+#ifdef Q_OS_WIN
+#include "../../../windows/storage/ntfsfiles.h"
+#endif
 #include <optional>
 namespace Mucke::MediaPrivate {
 class Recorder {
@@ -13,7 +17,7 @@ public:
     QVector<Recording> list() const { return entries; }
     QString directory() const { return root; }
     QString status() const { return message; }
-    bool active() const { return fileFD >= 0 && activeIndex >= 0 && entries[activeIndex].bytes > 0; }
+    bool active() const { return hasOpenFile() && activeIndex >= 0 && entries[activeIndex].bytes > 0; }
     bool needsFreshHeader() const { return headerRequired && (extension == "ogg" || extension == "flac"); }
     bool rolloverNeedsHeader() const { return rolloverHeaderPending; }
     QVector<RecordingBoundary> songBoundaries() const { return boundaries; }
@@ -26,8 +30,13 @@ public:
     void checkDisk();
     bool remove(QString id);
     QString checkedPath(QString id) const;
+#ifdef Q_OS_WIN
+    // Das Handle hält die Quelle schreib- und löschgeschützt, solange sie gelesen wird.
+    Ntfs::Handle openReadHandle(QString id, QString *path = nullptr) const;
+#else
     // Der Aufrufer besitzt den zurückgegebenen Descriptor und muss ihn schließen.
     int openReadFD(QString id) const;
+#endif
     std::function<void()> changed;
 private:
     bool persist();
@@ -37,8 +46,16 @@ private:
     QDateTime now() const;
     void fail(QString);
     bool load();
+    bool hasOpenFile() const;
+    bool storageReady() const;
     QString root, station, session, extension, message;
-    int rootFD = -1, fileFD = -1, activeIndex = -1;
+#ifdef Q_OS_WIN
+    struct Storage;
+    std::unique_ptr<Storage> storage;
+#else
+    int rootFD = -1, fileFD = -1;
+#endif
+    int activeIndex = -1;
     bool requested = false, initialAudio = true, headerRequired = false, indexReady = false;
     qint64 sinceDiskCheck = 0;
     QByteArray prefix;

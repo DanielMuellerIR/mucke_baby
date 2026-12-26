@@ -10,18 +10,26 @@
 #include <condition_variable>
 #include <cstring>
 #include <deque>
-#include <fcntl.h>
 #include <mutex>
+#include <type_traits>
+#ifdef Q_OS_WIN
+#include "../../../windows/audio/decoderprofile.h"
+#include "../../../windows/storage/ntfsfiles.h"
+#else
+#include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#endif
 
 namespace Mucke::MediaPrivate {
 namespace {
 constexpr double epsilon = 0.000001;
 constexpr int maximumReaders = 2;
+#ifndef Q_OS_WIN
 const QByteArray ownerMarker("MuckeLinuxTimeshift-v1\n");
+#endif
 struct Header {
     int bytes = 0, samples = 0, rate = 0, channels = 0, identity = 0;
     double duration() const { return double(samples) / rate; }
@@ -82,6 +90,7 @@ Track boundedTrack(Track value) {
 bool sameTrack(const Track &a, const Track &b) {
     return a.raw == b.raw && a.artist == b.artist && a.title == b.title && a.stationID == b.stationID && a.id == b.id;
 }
+#ifndef Q_OS_WIN
 bool writeAll(int fd, const char *bytes, size_t length) {
     while (length) {
         const auto count = ::write(fd, bytes, length);
@@ -131,17 +140,22 @@ void cleanupAbandoned(int rootFD, const QString &root) {
         ::close(childFD);
     }
 }
+#endif
 struct Frame { qint64 offset; double position; };
 struct Receipt { double position; QDateTime date; };
 struct Segment {
+#ifdef Q_OS_WIN
+    QByteArray audio;
+#else
     int fd = -1;
     QString name;
+    ~Segment() { if (fd >= 0) ::close(fd); }
+#endif
     qint64 bytes = 0;
     double start = 0, end = 0;
     QVector<Frame> frames;
     QVector<TimeshiftAnchor> titles;
     QVector<Receipt> receipts;
-    ~Segment() { if (fd >= 0) ::close(fd); }
 };
 }
 struct TimeshiftReader::Cursor {
@@ -156,20 +170,26 @@ struct TimeshiftState {
     mutable std::mutex mutex;
     std::condition_variable changed;
     TimeshiftLimits limits;
+#ifdef Q_OS_WIN
+    Ntfs::Directory cache;
+#else
     QString root, directory;
     int rootFD = -1, directoryFD = -1, ownerFD = -1;
+    int sequence = 0;
+#endif
     std::deque<std::shared_ptr<Segment>> segments;
     std::vector<std::weak_ptr<TimeshiftReader::Cursor>> readers;
     BufferPhase phase = BufferPhase::Off;
     QString reason;
     bool begun = false, ended = false, closed = false, aac = false, id3Checked = false;
-    int identity = 0, sequence = 0, skipID3 = 0;
+    int identity = 0, skipID3 = 0;
     double live = 0, frameDuration = 0;
     qint64 bytes = 0;
     QByteArray pending;
     Track title, pendingTitle;
     QDateTime pendingDate;
     DecoderProfile profile;
+#ifndef Q_OS_WIN
     ~TimeshiftState() {
         segments.clear();
         if (directoryFD >= 0) {
@@ -183,14 +203,22 @@ struct TimeshiftState {
         if (ownerFD >= 0) ::close(ownerFD);
         if (rootFD >= 0) ::close(rootFD);
     }
+#endif
     bool fail(BufferPhase value, QString message) {
         phase = value; reason = std::move(message); ended = true; pending.clear(); changed.notify_all(); return false;
     }
     bool disk() {
+#ifdef Q_OS_WIN
+        std::uint64_t free = 0;
+        if (!cache.freeBytes(free)) return fail(BufferPhase::IOError, "Pufferspeicher nicht lesbar.");
+        if (free < std::uint64_t(limits.minimumFreeBytes))
+#else
         struct statvfs stats{};
         if (directoryFD < 0 || fstatvfs(directoryFD, &stats) != 0) return fail(BufferPhase::IOError, "Pufferspeicher nicht lesbar.");
         const long double free = static_cast<long double>(stats.f_bavail) * stats.f_frsize;
-        if (free < limits.minimumFreeBytes) return fail(BufferPhase::LowDisk, "Zu wenig freier Speicher für Zeitversatz.");
+        if (free < limits.minimumFreeBytes)
+#endif
+            return fail(BufferPhase::LowDisk, "Zu wenig freier Speicher für Zeitversatz.");
         return true;
     }
     bool failed() const { return phase != BufferPhase::Warming && phase != BufferPhase::Ready; }
@@ -216,15 +244,19 @@ struct TimeshiftState {
             auto first = segments.front();
             if (pinned(first)) return fail(BufferPhase::ReaderOverrun, "Der Hörpunkt hat das Pufferlimit erreicht.");
             if (!roll && segments.size() == 1) return fail(BufferPhase::InvalidAudio, "Audioframe überschreitet das Pufferlimit.");
+#ifndef Q_OS_WIN
             if (unlinkat(directoryFD, QFile::encodeName(first->name).constData(), 0) != 0) return fail(BufferPhase::IOError, "Puffersegment kann nicht entfernt werden.");
+#endif
             bytes -= first->bytes; segments.pop_front();
         }
         if (frame.size() > limits.bytes || frame.size() > limits.segmentBytes) return fail(BufferPhase::InvalidAudio, "Audioframe überschreitet das Pufferlimit.");
         if (roll) {
             auto segment = std::make_shared<Segment>();
+#ifndef Q_OS_WIN
             segment->name = QString("segment-%1.data").arg(sequence++, 8, 10, QLatin1Char('0'));
             segment->fd = openat(directoryFD, QFile::encodeName(segment->name).constData(), O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
             if (segment->fd < 0) return fail(BufferPhase::IOError, "Puffersegment kann nicht angelegt werden.");
+#endif
             segment->start = segment->end = live; segments.push_back(segment);
         }
         auto &segment = *segments.back();
@@ -232,7 +264,12 @@ struct TimeshiftState {
         const bool receiptChanged = pendingDate.isValid() && (segment.receipts.isEmpty() || segment.receipts.last().date != pendingDate);
         if ((titleChanged && segment.titles.size() >= 64) || (receiptChanged && segment.receipts.size() >= 256))
             return fail(BufferPhase::InvalidAudio, "Zu viele Metadatenwechsel im Audiosegment.");
+#ifdef Q_OS_WIN
+        // Die gemeinsame Byte- und Zeitgrenze gilt auch für Segmente im Prozessspeicher.
+        segment.audio.append(frame);
+#else
         if (!writeAll(segment.fd, frame.constData(), size_t(frame.size()))) return fail(BufferPhase::IOError, "Audio kann nicht in den Puffer geschrieben werden.");
+#endif
         segment.frames.append({segment.bytes, live});
         if (titleChanged) segment.titles.append({live, pendingTitle});
         if (receiptChanged) segment.receipts.append({live, pendingDate});
@@ -249,6 +286,9 @@ int encodedAACSampleRate(const QByteArray &prefix) {
     return parseHeader(header, true).rate;
 }
 DecoderProfile verifiedTimeshiftProfile(QString codec, int decodedSampleRate) {
+#ifdef Q_OS_WIN
+    return verifiedWindowsTimeshiftProfile(std::move(codec), decodedSampleRate, libvlc_get_version());
+#else
     DecoderProfile profile; profile.codec = codec.toLower(); profile.decodedSampleRate = decodedSampleRate;
     const bool knownRate = decodedSampleRate == 48000 || decodedSampleRate == 44100 || decodedSampleRate == 32000
         || (profile.codec == "mp3" && (decodedSampleRate == 24000 || decodedSampleRate == 22050 || decodedSampleRate == 16000));
@@ -259,15 +299,24 @@ DecoderProfile verifiedTimeshiftProfile(QString codec, int decodedSampleRate) {
     const auto version = QString::fromLatin1(libvlc_get_version()).section(' ', 0, 0);
     profile.verified = version == "3.0.20" || version == "3.0.24";
     return profile;
+#endif
 }
 TimeshiftBuffer::TimeshiftBuffer(QString root, TimeshiftLimits limits) : state_(std::make_shared<TimeshiftState>()) {
-    auto &s = *state_; s.root = QDir::cleanPath(std::move(root)); s.limits = limits;
-    if (!QDir::isAbsolutePath(s.root) || !std::isfinite(limits.seconds) || limits.seconds < 4 || limits.seconds > 300
+    auto &s = *state_;
+    root = QDir::cleanPath(std::move(root));
+    s.limits = limits;
+    if (!QDir::isAbsolutePath(root) || !std::isfinite(limits.seconds) || limits.seconds < 4 || limits.seconds > 300
         || limits.bytes < 1024 || limits.bytes > 32LL*1024*1024 || limits.segments < 2 || limits.segments > 256
         || !std::isfinite(limits.segmentSeconds) || limits.segmentSeconds < .05 || limits.segmentSeconds > 2
         || limits.segmentBytes < 512 || limits.segmentBytes > 65536 || limits.minimumFreeBytes < 0) {
         s.fail(BufferPhase::IOError, "Ungültige Puffergrenzen."); return;
     }
+#ifdef Q_OS_WIN
+    s.cache = Ntfs::Directory::open(root.toStdWString(), true);
+    if (!s.cache)
+        s.fail(BufferPhase::IOError, "Pufferordner ist kein sicherer lokaler NTFS-Pfad.");
+#else
+    s.root = std::move(root);
     if (!QDir().mkpath(s.root)) { s.fail(BufferPhase::IOError, "Pufferordner kann nicht angelegt werden."); return; }
     s.rootFD = ::open(QFile::encodeName(s.root).constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     // Vorhandene fremde oder zugängliche Ordner werden niemals umgewidmet.
@@ -296,6 +345,7 @@ TimeshiftBuffer::TimeshiftBuffer(QString root, TimeshiftLimits limits) : state_(
     if (marker >= 0) ::close(marker);
     ::close(manager);
     if (!okay) s.fail(BufferPhase::IOError, "Privater Puffer kann nicht angelegt werden.");
+#endif
 }
 TimeshiftBuffer::~TimeshiftBuffer() { close(); }
 bool TimeshiftBuffer::begin(QString contentType, QString sessionID, DecoderProfile profile) {
@@ -428,7 +478,7 @@ QStringList TimeshiftReader::mediaOptions() const {
     // Die Zeitbasis muss hier vom Decoder getaktet werden, nicht vom Datenempfang.
     return {":clock-synchro=0", ":demux=" + (cursor_->codec == "mp3" ? QString("mpga") : QString("aac")), ":file-caching=1000", QString(":audio-desync=-%1").arg(milliseconds)};
 }
-ssize_t TimeshiftReader::read(unsigned char *output, size_t count) {
+TimeshiftReadResult TimeshiftReader::read(unsigned char *output, size_t count) {
     if (!count) return 0;
     if (!output) return -1;
     auto &s = *state_; std::unique_lock<std::mutex> lock(s.mutex);
@@ -439,9 +489,14 @@ ssize_t TimeshiftReader::read(unsigned char *output, size_t count) {
         if (!segment) return 0;
         if (cursor_->offset < segment->bytes) {
             const size_t wanted = std::min<size_t>({count, 65536, size_t(segment->bytes - cursor_->offset)});
+#ifdef Q_OS_WIN
+            std::memcpy(output, segment->audio.constData() + cursor_->offset, wanted);
+            const auto result = TimeshiftReadResult(wanted);
+#else
             ssize_t result;
             do { result = pread(segment->fd, output, wanted, cursor_->offset); } while (result < 0 && errno == EINTR);
             if (result <= 0) { s.fail(BufferPhase::IOError, "Puffersegment kann nicht gelesen werden."); return -1; }
+#endif
             cursor_->offset += result; return result;
         }
         const auto current = std::find(s.segments.begin(), s.segments.end(), segment);
@@ -456,9 +511,12 @@ libvlc_media_t *TimeshiftReader::createMedia(libvlc_instance_t *instance) {
     if (!instance) return nullptr;
     // VLC besitzt keine Destruktorfunktion für das opaque-Argument. Der Aufrufer
     // hält deshalb den Reader bis nach stop() und media_release() am Leben.
+    using CallbackResult = std::invoke_result_t<libvlc_media_read_cb, void *, unsigned char *, size_t>;
     auto *media = libvlc_media_new_callbacks(instance,
         [](void *opaque, void **out, uint64_t *size) -> int { *out = opaque; *size = UINT64_MAX; return 0; },
-        [](void *opaque, unsigned char *bytes, size_t count) -> ssize_t { return static_cast<TimeshiftReader *>(opaque)->read(bytes, count); },
+        [](void *opaque, unsigned char *bytes, size_t count) -> CallbackResult {
+            return CallbackResult(static_cast<TimeshiftReader *>(opaque)->read(bytes, count));
+        },
         nullptr, [](void *) {}, this);
     if (media) for (const auto &option : mediaOptions()) libvlc_media_add_option(media, option.toUtf8().constData());
     return media;

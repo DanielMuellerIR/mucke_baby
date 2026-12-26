@@ -3,10 +3,17 @@
 #include <QByteArray>
 #include <QStringList>
 #include <memory>
+#ifndef Q_OS_WIN
 #include <sys/types.h>
+#endif
 struct libvlc_instance_t;
 struct libvlc_media_t;
 namespace Mucke::MediaPrivate {
+#ifdef Q_OS_WIN
+using TimeshiftReadResult = qintptr;
+#else
+using TimeshiftReadResult = ssize_t;
+#endif
 enum class BufferPhase { Off, Warming, Ready, Unsupported, LowDisk, InvalidAudio, FormatChanged, ReaderOverrun, Closed, IOError };
 struct TimeshiftLimits {
     double seconds = 300;
@@ -42,7 +49,7 @@ public:
     ~TimeshiftReader();
     TimeshiftReader(const TimeshiftReader &) = delete;
     TimeshiftReader &operator=(const TimeshiftReader &) = delete;
-    ssize_t read(unsigned char *output, size_t count);
+    TimeshiftReadResult read(unsigned char *output, size_t count);
     void cancel();
     double inputStart() const;
     double outputStart() const;

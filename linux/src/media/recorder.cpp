@@ -11,12 +11,17 @@
 #include <algorithm>
 #include <utility>
 #include <QUuid>
+#ifdef Q_OS_WIN
+#include "../../../windows/storage/ntfsdocument.h"
+#include <QHash>
+#else
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <sys/statvfs.h>
 #include <cerrno>
+#endif
 namespace Mucke::MediaPrivate {
 static QString identifier() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 static QDateTime date(const QJsonValue &value) { return QDateTime::fromString(value.toString(), Qt::ISODateWithMs); }
@@ -63,10 +68,73 @@ static int completeHeader(const QByteArray &bytes, const QString &extension) {
     }
     return 0;
 }
-Recorder::Recorder(QString directory, std::function<QDateTime()> clock) : root(QDir(directory).absolutePath()), clock(std::move(clock)) {}
+#ifdef Q_OS_WIN
+struct Recorder::Storage {
+    Ntfs::Directory directory;
+    Ntfs::Handle lock, file;
+    Ntfs::DocumentState index;
+    QHash<QString, QString> identities;
+};
+
+static const auto indexName = L"index.json";
+static const auto previousIndexName = L".mucke-index.previous.json";
+static constexpr auto indexFormat = "mucke-baby-windows-recording-index";
+
+static QString fileIdentity(const Ntfs::FileStamp &stamp) {
+    if (!stamp)
+        return {};
+    const auto *id = reinterpret_cast<const char *>(stamp.id.FileId.Identifier);
+    return QString::number(qulonglong(stamp.id.VolumeSerialNumber), 16) + ':'
+        + QString::fromLatin1(QByteArray(id, sizeof(stamp.id.FileId.Identifier)).toHex());
+}
+
+static QByteArray readIndex(HANDLE file, const Ntfs::FileStamp &revision) {
+    if (!revision || revision.size > 32 * 1024 * 1024)
+        return {};
+    QByteArray bytes(qsizetype(revision.size), Qt::Uninitialized);
+    if (!Ntfs::readAll(file, bytes.data(), size_t(bytes.size())))
+        return {};
+    return bytes;
+}
+#endif
+
+Recorder::Recorder(QString directory, std::function<QDateTime()> clock)
+    : root(QDir(directory).absolutePath()), clock(std::move(clock)) {}
+bool Recorder::hasOpenFile() const {
+#ifdef Q_OS_WIN
+    return storage && bool(storage->file);
+#else
+    return fileFD >= 0;
+#endif
+}
+bool Recorder::storageReady() const {
+#ifdef Q_OS_WIN
+    return storage && bool(storage->lock);
+#else
+    return rootFD >= 0;
+#endif
+}
 QDateTime Recorder::now() const { return clock ? clock() : QDateTime::currentDateTimeUtc(); }
 void Recorder::initialize() {
-    if (rootFD >= 0) return;
+    if (storageReady()) return;
+#ifdef Q_OS_WIN
+    storage = std::make_unique<Storage>();
+    storage->directory = Ntfs::Directory::open(root.toStdWString(), true);
+    if (!storage->directory) {
+        message = germanOrEnglish("Für Aufnahmen ist ein sicherer lokaler NTFS-Musikordner erforderlich",
+                                  "Recording requires a safe local NTFS music directory");
+        return;
+    }
+    root = QDir::fromNativeSeparators(QString::fromStdWString(storage->directory.path()));
+    DWORD error = ERROR_SUCCESS;
+    storage->lock = storage->directory.openFile(L".mucke-recording.lock", GENERIC_READ, 0, OPEN_ALWAYS, &error);
+    if (!storage->lock) {
+        message = error == ERROR_SHARING_VIOLATION
+            ? germanOrEnglish("Aufnahmeordner wird bereits von einer anderen Instanz verwendet", "Recording directory is in use by another instance")
+            : germanOrEnglish("Aufnahmeordner kann nicht geschützt werden", "Cannot protect recording directory");
+        return;
+    }
+#else
     if (!QDir().mkpath(root) || QFileInfo(root).isSymLink()) { message = germanOrEnglish("Aufnahmeordner nicht verfügbar", "Recording directory unavailable"); return; }
     rootFD = ::open(QFile::encodeName(root).constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (rootFD >= 0 && ::flock(rootFD, LOCK_EX | LOCK_NB) != 0) {
@@ -74,11 +142,32 @@ void Recorder::initialize() {
         message = germanOrEnglish("Aufnahmeordner wird bereits von einer anderen Instanz verwendet", "Recording directory is in use by another instance");
         return;
     }
-    indexReady = rootFD >= 0 && load();
+#endif
+    indexReady = storageReady() && load();
     if (!indexReady) message = germanOrEnglish("Aufnahmeindex nicht verfügbar; vorhandene Audiodateien bleiben erhalten", "Recording index unavailable; existing audio was preserved");
 }
-Recorder::~Recorder() { finish(); if (rootFD >= 0) ::close(rootFD); }
+Recorder::~Recorder() {
+    finish();
+#ifndef Q_OS_WIN
+    if (rootFD >= 0) ::close(rootFD);
+#endif
+}
 bool Recorder::load() {
+#ifdef Q_OS_WIN
+    DWORD currentError = ERROR_SUCCESS, previousError = ERROR_SUCCESS;
+    auto current = storage->directory.openRead(indexName, &currentError);
+    auto previous = storage->directory.openRead(previousIndexName, &previousError);
+    if ((!current && !Ntfs::absent(currentError)) || (!previous && !Ntfs::absent(previousError)))
+        return false;
+    if (!current && !previous)
+        return true;
+    storage->index.current = Ntfs::stamp(current.get());
+    storage->index.previous = Ntfs::stamp(previous.get());
+    const auto previousBytes = readIndex(previous.get(), storage->index.previous);
+    if (previous && QJsonDocument::fromJson(previousBytes).object().value("format") != indexFormat)
+        return false;
+    const auto contents = current ? readIndex(current.get(), storage->index.current) : previousBytes;
+#else
     int fd = ::openat(rootFD, "index.json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return errno == ENOENT;
     struct stat info{};
@@ -87,9 +176,14 @@ bool Recorder::load() {
     qint64 offset = 0;
     while (offset < contents.size()) { const ssize_t count = ::read(fd, contents.data() + offset, size_t(contents.size() - offset)); if (count <= 0) { ::close(fd); return false; } offset += count; }
     ::close(fd);
+#endif
     QJsonParseError error;
     const QJsonDocument document = QJsonDocument::fromJson(contents, &error);
     if (error.error != QJsonParseError::NoError || !document.isObject() || document.object().value("version").toInt() != 1 || !document.object().value("recordings").isArray()) return false;
+#ifdef Q_OS_WIN
+    if (document.object().value("format") != indexFormat)
+        return false;
+#endif
     const QJsonArray array = document.object().value("recordings").toArray();
     const auto savedBoundaries = document.object().value("currentBoundaries").toArray();
     if (array.size() > 8192) return false;
@@ -102,17 +196,32 @@ bool Recorder::load() {
         r.start = date(object.value("start")); r.end = date(object.value("end")); r.receivedEnd = date(object.value("receivedEnd"));
         if (r.id.isEmpty() || !plainName(r.file) || !r.start.isValid() || seenIDs.contains(r.id) || seenFiles.contains(r.file)
             || !QStringList{"mp3", "aac", "ogg", "flac"}.contains(r.ext) || !r.file.endsWith("." + r.ext)) continue;
+#ifdef Q_OS_WIN
+        const auto key = r.file.toCaseFolded();
+        if (seenFiles.contains(key))
+            continue;
+        const auto file = storage->directory.openRead(r.file.toStdWString());
+        const auto info = Ntfs::stamp(file.get());
+        const auto identity = fileIdentity(info);
+        if (identity.isEmpty() || identity != object.value("fileIdentity").toString())
+            continue;
+        storage->identities.insert(r.id, identity);
+        r.bytes = info.size;
+        const QDateTime modified = QDateTime::fromMSecsSinceEpoch((info.modified - 116444736000000000LL) / 10000, Qt::UTC);
+#else
+        const auto &key = r.file;
         struct stat fileInfo{};
         if (::fstatat(rootFD, QFile::encodeName(r.file).constData(), &fileInfo, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(fileInfo.st_mode)) continue;
         r.bytes = fileInfo.st_size;
-        // Recovery übernimmt nur die vorhandene Länge; Dateien werden dabei niemals geöffnet oder gekürzt.
+        const QDateTime modified = QDateTime::fromSecsSinceEpoch(fileInfo.st_mtime, Qt::UTC);
+#endif
+        // Recovery übernimmt die vorhandene Länge, ohne Audiodateien zu kürzen.
         if (!r.end.isValid()) {
-            const QDateTime modified = QDateTime::fromSecsSinceEpoch(fileInfo.st_mtime, Qt::UTC);
             if (!r.receivedEnd.isValid() || modified > r.receivedEnd) r.receivedEnd = modified;
             r.end = r.receivedEnd >= r.start ? r.receivedEnd : r.start;
         }
         r.active = false;
-        seenIDs.insert(r.id); seenFiles.insert(r.file); entries.append(r);
+        seenIDs.insert(r.id); seenFiles.insert(key); entries.append(r);
     }
     QMap<QString, qint64> sizes;
     for (const auto &r : std::as_const(entries)) sizes.insert(r.id, r.bytes);
@@ -130,13 +239,28 @@ bool Recorder::load() {
     return true;
 }
 bool Recorder::persist() {
-    if (rootFD < 0) return false;
+    if (!storageReady()) return false;
     QJsonArray array;
-    for (const Recording &r : entries) array.append(QJsonObject{{"id", r.id}, {"file", r.file}, {"station", r.station}, {"sessionID", r.sessionID}, {"ext", r.ext}, {"start", r.start.toString(Qt::ISODateWithMs)}, {"end", r.end.toString(Qt::ISODateWithMs)}, {"receivedEnd", r.receivedEnd.toString(Qt::ISODateWithMs)}, {"bytes", double(r.bytes)}, {"active", r.active}});
+    for (const Recording &r : entries) {
+        QJsonObject entry{{"id", r.id}, {"file", r.file}, {"station", r.station}, {"sessionID", r.sessionID}, {"ext", r.ext}, {"start", r.start.toString(Qt::ISODateWithMs)}, {"end", r.end.toString(Qt::ISODateWithMs)}, {"receivedEnd", r.receivedEnd.toString(Qt::ISODateWithMs)}, {"bytes", double(r.bytes)}, {"active", r.active}};
+#ifdef Q_OS_WIN
+        entry.insert("fileIdentity", storage->identities.value(r.id));
+#endif
+        array.append(entry);
+    }
     QJsonArray markers;
     for (const auto &b : std::as_const(boundaries)) markers.append(QJsonObject{{"recordingID", b.recordingID}, {"trackID", b.trackID}, {"title", b.raw}, {"bytes", double(b.byteOffset)}, {"receivedAt", b.receivedAt.toString(Qt::ISODateWithMs)}, {"captureStart", b.captureStart}, {"partialStart", b.partialStart}});
-    const QByteArray bytes = QJsonDocument(QJsonObject{{"version", 1}, {"recordings", array}, {"currentBoundaries", markers}}).toJson(QJsonDocument::Compact);
+    QJsonObject index{{"version", 1}, {"recordings", array}, {"currentBoundaries", markers}};
+#ifdef Q_OS_WIN
+    index.insert("format", indexFormat);
+#endif
+    const QByteArray bytes = QJsonDocument(index).toJson(QJsonDocument::Compact);
     if (bytes.size() > 32 * 1024 * 1024) return false;
+#ifdef Q_OS_WIN
+    const auto temporary = (".mucke-index-" + identifier() + ".tmp").toStdWString();
+    return Ntfs::replaceDocument(storage->directory, indexName, previousIndexName, temporary,
+                                 storage->index, bytes.constData(), size_t(bytes.size()));
+#else
     const QByteArray temporary = QFile::encodeName("index-" + identifier() + ".tmp");
     const int fd = ::openat(rootFD, temporary.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return false;
@@ -147,6 +271,7 @@ bool Recorder::persist() {
     if (ok) ok = ::renameat(rootFD, temporary.constData(), rootFD, "index.json") == 0 && ::fsync(rootFD) == 0;
     if (!ok) ::unlinkat(rootFD, temporary.constData(), 0);
     return ok;
+#endif
 }
 void Recorder::beginSession(QString name, QString id) {
     finish(); station = name; session = id; initialAudio = true; headerRequired = false; rolloverHeaderPending = false; prefix.clear(); extension.clear(); currentTrack = {}; firstTitle = true;
@@ -168,9 +293,16 @@ void Recorder::setEnabled(bool value) {
 void Recorder::fail(QString reason) { finish(); message = reason; requested = false; if (changed) changed(); }
 void Recorder::checkDisk() {
     if (!requested && !active()) return;
+#ifdef Q_OS_WIN
+    std::uint64_t freeBytes = 0;
+    const bool spaceKnown = storageReady() && storage->directory.freeBytes(freeBytes);
+#else
     struct statvfs info{};
-    if (rootFD < 0 || ::fstatvfs(rootFD, &info) != 0) { fail(germanOrEnglish("Freier Aufnahmespeicher kann nicht geprüft werden", "Cannot check free recording space")); return; }
-    if (static_cast<long double>(info.f_bavail) * info.f_frsize < 10.0L * 1024 * 1024 * 1024) fail(germanOrEnglish("Aufnahme gestoppt: weniger als 10 GiB frei", "Recording stopped: less than 10 GiB free"));
+    const bool spaceKnown = storageReady() && ::fstatvfs(rootFD, &info) == 0;
+    const long double freeBytes = static_cast<long double>(info.f_bavail) * info.f_frsize;
+#endif
+    if (!spaceKnown) { fail(germanOrEnglish("Freier Aufnahmespeicher kann nicht geprüft werden", "Cannot check free recording space")); return; }
+    if (freeBytes < 10ULL * 1024 * 1024 * 1024) fail(germanOrEnglish("Aufnahme gestoppt: weniger als 10 GiB frei", "Recording stopped: less than 10 GiB free"));
     if (active()) {
         if (!persist()) fail(germanOrEnglish("Aufnahmeindex kann nicht aktualisiert werden", "Cannot update recording index"));
         else if (changed) changed();
@@ -179,11 +311,20 @@ void Recorder::checkDisk() {
 }
 bool Recorder::startFile(bool partialStart) {
     checkDisk();
-    if (!requested || !indexReady || rootFD < 0 || entries.size() >= 8192) return false;
-    Recording r; r.id = identifier(); r.station = station; r.sessionID = session; r.ext = extension; r.start = now(); r.active = true;
+    if (!requested || !indexReady || !storageReady() || entries.size() >= 8192) return false;
+    Recording r; r.id = identifier(); r.station = station; r.sessionID = session; r.ext = extension; r.start = now().toUTC(); r.active = true;
     r.file = r.start.toString("yyyyMMdd'T'HHmmss'Z'") + "-" + r.id + "." + extension;
+#ifdef Q_OS_WIN
+    storage->file = storage->directory.openFile(r.file.toStdWString(), GENERIC_WRITE, FILE_SHARE_READ, CREATE_NEW);
+    const auto identity = fileIdentity(Ntfs::stamp(storage->file.get()));
+    if (identity.isEmpty())
+        storage->file.reset();
+    else
+        storage->identities.insert(r.id, identity);
+#else
     fileFD = ::openat(rootFD, QFile::encodeName(r.file).constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (fileFD < 0) { fail(germanOrEnglish("Aufnahmedatei kann nicht angelegt werden", "Cannot create recording file")); return false; }
+#endif
+    if (!hasOpenFile()) { fail(germanOrEnglish("Aufnahmedatei kann nicht angelegt werden", "Cannot create recording file")); return false; }
     entries.append(r); activeIndex = int(entries.size() - 1);
     if (!persist()) { fail(germanOrEnglish("Aufnahmeindex kann nicht gespeichert werden; Aufnahme gestoppt", "Cannot save recording index; recording stopped")); return false; }
     pendingCapture = boundary(currentTrack, 0, true, partialStart);
@@ -208,11 +349,17 @@ void Recorder::audio(const QByteArray &bytes) {
         if (complete < 0) { headerRequired = true; message = germanOrEnglish("Ungültige Stream-Header", "Invalid stream codec headers"); prefix.clear(); if (changed) changed(); return; }
     }
     if (!requested || headerRequired || extension.isEmpty()) return;
-    if (fileFD < 0 && !startFile()) return;
+    if (!hasOpenFile() && !startFile()) return;
     const QByteArray output = first && !prefix.isEmpty() ? prefix : bytes;
     prefix.clear();
+#ifdef Q_OS_WIN
+    if (!Ntfs::writeAll(storage->file.get(), output.constData(), size_t(output.size()))) {
+        fail(germanOrEnglish("Aufnahmedatei kann nicht geschrieben werden", "Recording write failed")); return;
+    }
+#else
     qint64 offset = 0;
     while (offset < output.size()) { const ssize_t count = ::write(fileFD, output.constData() + offset, size_t(output.size() - offset)); if (count <= 0) { fail(germanOrEnglish("Aufnahmedatei kann nicht geschrieben werden", "Recording write failed")); return; } offset += count; }
+#endif
     Recording &r = entries[activeIndex]; const bool firstWrite = r.bytes == 0; r.bytes += output.size(); r.receivedEnd = now(); sinceDiskCheck += output.size();
     if (firstWrite) {
         if (pendingCapture) { appendBoundary(*pendingCapture); pendingCapture.reset(); }
@@ -238,7 +385,7 @@ void Recorder::appendBoundary(RecordingBoundary value) {
 }
 void Recorder::title(const Track &track) {
     currentTrack = track; const bool partial = firstTitle; firstTitle = false;
-    if (fileFD < 0 || activeIndex < 0) return;
+    if (!hasOpenFile() || activeIndex < 0) return;
     if (entries[activeIndex].bytes == 0) { pendingCapture = boundary(track, 0, true, partial); return; }
     appendBoundary(boundary(track, entries[activeIndex].bytes, false, partial));
     if (entries[activeIndex].start.secsTo(now()) >= 24 * 60 * 60) {
@@ -248,22 +395,51 @@ void Recorder::title(const Track &track) {
     } else if (!persist()) fail(germanOrEnglish("Aufnahmemetadaten können nicht gespeichert werden", "Cannot save recording metadata"));
 }
 void Recorder::finish() {
-    pendingCapture.reset(); if (fileFD < 0) return;
+    pendingCapture.reset(); if (!hasOpenFile()) return;
+#ifdef Q_OS_WIN
+    FlushFileBuffers(storage->file.get());
+    const auto actual = Ntfs::stamp(storage->file.get());
+    if (actual)
+        entries[activeIndex].bytes = actual.size;
+    storage->file.reset();
+#else
     ::fsync(fileFD); ::close(fileFD); fileFD = -1;
+#endif
     Recording &r = entries[activeIndex]; r.active = false; r.end = r.receivedEnd.isValid() ? r.receivedEnd : r.start;
     activeIndex = -1; message = requested ? germanOrEnglish("Aufnahme bereit", "Recording idle") : germanOrEnglish("Aufnahme aus", "Recording off");
     persist(); if (changed) changed();
 }
 QString Recorder::checkedPath(QString id) const {
+#ifdef Q_OS_WIN
+    if (!storageReady())
+        return {};
+    for (const auto &r : entries) if (r.id == id && plainName(r.file)) {
+        const auto handle = storage->directory.openFile(r.file.toStdWString(), FILE_READ_ATTRIBUTES,
+                                                        FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING);
+        if (handle && fileIdentity(Ntfs::stamp(handle.get())) == storage->identities.value(id))
+            return QDir::fromNativeSeparators(QString::fromStdWString(storage->directory.childPath(r.file.toStdWString())));
+    }
+#else
     for (const Recording &r : entries) if (r.id == id && plainName(r.file)) {
         struct stat info{};
         if (::fstatat(rootFD, QFile::encodeName(r.file).constData(), &info, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(info.st_mode)) return QDir(root).filePath(r.file);
     }
+#endif
     return {};
 }
 bool Recorder::remove(QString id) {
     for (qsizetype i = 0; i < entries.size(); ++i) if (entries[i].id == id && !entries[i].active) {
+#ifdef Q_OS_WIN
+        if (!storageReady() || !indexReady)
+            return false;
+        auto file = storage->directory.openFile(entries[i].file.toStdWString(), GENERIC_READ | DELETE, 0, OPEN_EXISTING);
+        if (!file || fileIdentity(Ntfs::stamp(file.get())) != storage->identities.value(id) || !Ntfs::remove(file.get()))
+            return false;
+        file.reset();
+        storage->identities.remove(id);
+#else
         if (checkedPath(id).isEmpty() || ::unlinkat(rootFD, QFile::encodeName(entries[i].file).constData(), 0) != 0) return false;
+#endif
         entries.removeAt(i);
         if (activeIndex > i) --activeIndex;
         boundaries.erase(std::remove_if(boundaries.begin(), boundaries.end(), [&](const auto &b) { return b.recordingID == id; }), boundaries.end());
@@ -271,6 +447,24 @@ bool Recorder::remove(QString id) {
     }
     return false;
 }
+#ifdef Q_OS_WIN
+Ntfs::Handle Recorder::openReadHandle(QString id, QString *path) const {
+    if (path)
+        path->clear();
+    if (!storageReady())
+        return {};
+    for (const auto &r : entries) if (r.id == id && !r.active && plainName(r.file)) {
+        auto handle = storage->directory.openRead(r.file.toStdWString());
+        const auto info = Ntfs::stamp(handle.get());
+        if (info.size <= 0 || fileIdentity(info) != storage->identities.value(id))
+            return {};
+        if (path)
+            *path = QDir::fromNativeSeparators(QString::fromStdWString(storage->directory.childPath(r.file.toStdWString())));
+        return handle;
+    }
+    return {};
+}
+#else
 int Recorder::openReadFD(QString id) const {
     for (const auto &r : entries) if (r.id == id && !r.active && plainName(r.file)) {
         const int fd = ::openat(rootFD, QFile::encodeName(r.file).constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
@@ -280,4 +474,5 @@ int Recorder::openReadFD(QString id) const {
     }
     return -1;
 }
+#endif
 }
