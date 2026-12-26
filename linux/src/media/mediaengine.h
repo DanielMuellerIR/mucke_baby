@@ -11,6 +11,9 @@ public:
     explicit MediaEngine(QString recordingsDirectory, QString cacheDirectory, QObject *parent = nullptr);
     ~MediaEngine() override;
     PlaybackSnapshot snapshot() const;
+#ifdef Q_OS_WIN
+    void checkStartup(std::function<void(bool)>);
+#endif
     QVector<Recording> recordings() const;
     QString recordingsDirectory() const;
     void play(Station);

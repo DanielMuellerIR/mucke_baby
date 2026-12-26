@@ -3,7 +3,12 @@
 #include "radioprefetch.h"
 #include "recorder.h"
 #include "streamprotocol.h"
+#ifdef Q_OS_WIN
+#include "../../../windows/audio/wasapimonitor.h"
+#include "../../../windows/export/windowsfile.h"
+#else
 #include "pulsemonitor.h"
+#endif
 #include "timeshift.h"
 #include "playbackhealth.h"
 #include "../export/songrangeresolver.h"
@@ -28,10 +33,12 @@
 #include <cmath>
 #include <memory>
 #include <atomic>
+#ifndef Q_OS_WIN
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/syscall.h>
 #include <linux/fs.h>
+#endif
 #include <cerrno>
 #include <cstdarg>
 #include <optional>
@@ -47,6 +54,11 @@ namespace Mucke {
 namespace {
 QString uniqueID() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 QByteArray userAgent() { return QByteArray("MuckeBaby/") + MUCKE_VERSION; }
+#ifdef Q_OS_WIN
+using OutputMonitor = MediaPrivate::WasapiMonitor;
+#else
+using OutputMonitor = MediaPrivate::PulseMonitor;
+#endif
 class EngineWorker : public QObject {
 public:
     std::function<void(PlaybackSnapshot)> onSnapshot;
@@ -61,6 +73,9 @@ public:
     EngineWorker(QString directory, QString cache) : recorder(std::move(directory)), cacheDirectory(std::move(cache)) {}
     ~EngineWorker() override { teardown(); }
     PlaybackSnapshot state;
+#ifdef Q_OS_WIN
+    bool ready() const { return instance && player && !shutDown; }
+#endif
     void initialize() {
         engineClock.start();
         recorder.initialize();
@@ -68,9 +83,13 @@ public:
         connect(songResolver, &SongRangeResolver::prepared, this, [this](QString request, QVector<SongExportProposal> proposals) { if (onSongPrepared) onSongPrepared(request, proposals); });
         connect(songResolver, &SongRangeResolver::progress, this, [this](QString request, int finished, int total) { if (onSongProgress) onSongProgress(request, finished, total); });
         network = new QNetworkAccessManager(this);
-        monitor = new MediaPrivate::PulseMonitor(this);
+        monitor = new OutputMonitor(this);
         monitor->status = [this](QString value) { state.visualizerStatus = value; publish(); };
         monitor->frames = [this](QVector<float> wave, QVector<float> spectrum, float rms) {
+            if (state.state == PlaybackState::Paused || state.timeshiftPaused || bufferFormatPending ||
+                aacProbeStage == AACProbeStage::Decoding) {
+                wave.fill(0); spectrum.fill(0); rms = 0;
+            }
             const float amplitude = std::pow(effectiveVolume / 100.0f, 3.0f);
             const float scale = effectiveVolume == 0 ? 0 : std::min(1000000.0f, 1.0f / amplitude);
             for (float &value : wave) value = std::clamp(value * scale, -1.0f, 1.0f);
@@ -91,7 +110,11 @@ public:
             else { applyVolume(); publish(); }
         });
         recorder.changed = [this] { if (onRecordings) onRecordings(recorder.list()); publish(); };
-        const char *options[] = {"--ignore-config", "--no-video", "--no-xlib", "--no-osd", "--no-media-library", "--no-stats", "--no-metadata-network-access", "--network-caching=1000", "--no-plugins-cache", "--equalizer-2pass", "--no-equalizer-vlcfreqs"};
+        const char *options[] = {"--ignore-config", "--no-video",
+#ifndef Q_OS_WIN
+            "--no-xlib",
+#endif
+            "--no-osd", "--no-media-library", "--no-stats", "--no-metadata-network-access", "--network-caching=1000", "--no-plugins-cache", "--equalizer-2pass", "--no-equalizer-vlcfreqs"};
         instance = libvlc_new(int(sizeof(options) / sizeof(options[0])), options);
         // Native Diagnosezeilen können vollständige Stream-URLs enthalten; sichtbare Fehler kommen aus den Events.
         if (instance) libvlc_log_set(instance, [](void *, int, const libvlc_log_t *, const char *, va_list) {}, nullptr);
@@ -169,6 +192,9 @@ public:
         // libVLC stoppt ausschließlich hier auf dem seriellen Worker, nie im Callback oder UI-Thread.
         libvlc_media_player_stop(player);
         libvlc_media_player_set_media(player, nullptr);
+#ifdef Q_OS_WIN
+        previewSource.reset();
+#endif
         aacProbeDirectory.reset();
         shiftReader.reset();
         outputFromBuffer = false;
@@ -646,7 +672,7 @@ public:
         const QString path = QDir(aacProbeDirectory->path()).filePath("probe.aac"); QFile file(path);
         if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(aacPrefix) != aacPrefix.size()) { failAACProbe(germanOrEnglish("AAC-Prüfvorlauf kann nicht geschrieben werden; Live-Wiedergabe wird verwendet", "Cannot write AAC verification prefix; playing live")); return; }
         file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner); file.close();
-        libvlc_media_t *media = libvlc_media_new_path(instance, QFile::encodeName(path).constData());
+        libvlc_media_t *media = libvlc_media_new_path(instance, QDir::toNativeSeparators(path).toUtf8().constData());
         if (!media) { failAACProbe(germanOrEnglish("AAC-Decoderformat kann nicht geprüft werden; Live-Wiedergabe wird verwendet", "Cannot inspect AAC decoder format; playing live")); return; }
         libvlc_media_add_option(media, ":demux=aac"); libvlc_media_add_option(media, ":file-caching=0"); libvlc_media_add_option(media, ":no-video");
         aacProbeStage = AACProbeStage::Decoding;
@@ -714,6 +740,15 @@ public:
         state.bufferSeconds = std::max(0.0, view.live - view.oldest);
         const bool ready = view.phase == MediaPrivate::BufferPhase::Ready;
         state.timeshiftAvailable = ready && !outputExpired;
+#ifdef Q_OS_WIN
+        // Kann auch erst nach dem Start des Lesers auftreten. Eine Pause
+        // bleibt erhalten, bis der Nutzer selbst zurück zu Live wechselt.
+        if (outputFromBuffer && !state.timeshiftPaused && view.phase == MediaPrivate::BufferPhase::Unsupported) {
+            setShiftStatus(bufferMessage(view)); shiftBuffer->close(); shiftBuffer.reset();
+            state.delaySeconds = state.bufferSeconds = 0;
+            startDirectOutput(); stopUnneededAudioReader(); publish(); return;
+        }
+#endif
         if (pendingShiftStart && ready) playBuffer(shiftBuffer->readerLive());
         else if (pendingShiftStart && view.phase != MediaPrivate::BufferPhase::Warming) {
             setShiftStatus(bufferMessage(view)); shiftBuffer->close(); shiftBuffer.reset(); startDirectOutput(); stopUnneededAudioReader(); publish(); return;
@@ -829,7 +864,7 @@ public:
         const QFileInfo info(path);
         if (!info.isFile() || info.isSymLink() || !info.isReadable()) { state.error = germanOrEnglish("Vorschaudatei nicht verfügbar", "Preview file unavailable"); publish(); return; }
         stop(); stationPreview = false; if (!ensurePlayer()) { state.state = PlaybackState::Error; state.error = germanOrEnglish("Audioausgang für Vorschau nicht verfügbar", "Preview audio output unavailable"); publish(); return; }
-        libvlc_media_t *media = libvlc_media_new_path(instance, QFile::encodeName(info.absoluteFilePath()).constData());
+        libvlc_media_t *media = libvlc_media_new_path(instance, QDir::toNativeSeparators(info.absoluteFilePath()).toUtf8().constData());
         if (!media) { state.state = PlaybackState::Error; state.error = germanOrEnglish("Vorschaumedium kann nicht geöffnet werden", "Preview media cannot be opened"); publish(); return; }
         libvlc_media_player_set_media(player, media); hasOutputMedia = true; libvlc_media_release(media); attachEvents(); libvlc_audio_set_mute(player, 0); applyVolume();
         state.previewActive = true; state.state = PlaybackState::Buffering; applyEqualizer();
@@ -837,10 +872,32 @@ public:
         if (visualizationRequested) monitor->setActive(true);
         publish();
     }
+#ifdef Q_OS_WIN
+    Ntfs::Handle previewSource;
+    void previewRecording(QString id) {
+        QString path;
+        auto held = recorder.openReadHandle(id, &path);
+        preview(held ? path : QString());
+        if (held && state.previewActive) previewSource = std::move(held);
+    }
+#else
     void previewRecording(QString id) { preview(recorder.checkedPath(id)); }
+#endif
     void removeRecording(QString id) { if (!recorder.remove(id)) { state.error = germanOrEnglish("Aktive oder nicht verfügbare Aufnahme kann nicht gelöscht werden", "Recording cannot be deleted while active or unavailable"); publish(); } }
     void removeCompleted() { for (const Recording &item : recorder.list()) if (!item.active) recorder.remove(item.id); }
     struct ExportJob { QString id, input, output; double start = 0, duration = 0, fadeIn = 0, fadeOut = 0; QJsonObject metadata; std::optional<SongExportProposal> proposal{}; QString recordingID{}; };
+#ifdef Q_OS_WIN
+    struct ExportSource {
+        Ntfs::Handle file;
+        Ntfs::FileStamp initial;
+        Ntfs::Directory destination;
+        QString input;
+    };
+    bool exportSourceUnchanged() const {
+        return exportSource && exportSource->file &&
+            Ntfs::stamp(exportSource->file.get()) == exportSource->initial;
+    }
+#else
     struct ExportSource {
         int fd = -1;
         struct stat initial{};
@@ -858,6 +915,7 @@ public:
         return !path.isEmpty() && ::fstat(exportSource->fd, &held) == 0 && sameSource(exportSource->initial, held)
             && ::lstat(QFile::encodeName(path).constData(), &named) == 0 && sameSource(exportSource->initial, named);
     }
+#endif
     void prepareSongs(QString request, QVector<Track> tracks) { songResolver->prepare(request, std::move(tracks), recorder.list(), recorder.songBoundaries()); }
     void cancelSongs(QString request) { songResolver->cancel(request); }
     void exportPrepared(QString id, SongExportProposal proposal, double startAdjustment, double endAdjustment, double fadeIn, double fadeOut, QString destination) {
@@ -894,9 +952,19 @@ public:
         if (shutDown || exporter || jobs.isEmpty()) return;
         exportJob = jobs.dequeue();
         exportCanceled = false;
-        exportSource = std::make_unique<ExportSource>(); exportSource->fd = recorder.openReadFD(exportJob.recordingID);
+        exportSource = std::make_unique<ExportSource>();
         QString sourceError;
-        if (exportSource->fd < 0 || ::fstat(exportSource->fd, &exportSource->initial) != 0 || !exportSourceUnchanged()
+#ifdef Q_OS_WIN
+        exportSource->file = recorder.openReadHandle(exportJob.recordingID, &exportSource->input);
+        exportSource->initial = Ntfs::stamp(exportSource->file.get());
+        const QFileInfo target(exportJob.output);
+        exportSource->destination = Ntfs::Directory::open(target.absolutePath().toStdWString());
+        const bool valid = exportSource->destination && Ntfs::validName(target.fileName().toStdWString());
+#else
+        exportSource->fd = recorder.openReadFD(exportJob.recordingID);
+        const bool valid = exportSource->fd >= 0 && ::fstat(exportSource->fd, &exportSource->initial) == 0;
+#endif
+        if (!valid || !exportSourceUnchanged()
             || (exportJob.proposal && !songResolver->validate(*exportJob.proposal, &sourceError))) {
             exportSource.reset(); reportExport(exportJob.id, {}, sourceError.isEmpty() ? germanOrEnglish("Export benötigt eine abgeschlossene, unveränderte Aufnahme", "Export requires a completed, unchanged recording") : sourceError); startExport(); return;
         }
@@ -907,8 +975,16 @@ public:
         }
         exportTemporaryPath = QDir(exportDirectory->path()).filePath("audio." + QFileInfo(exportJob.output).suffix());
         exporter = new QProcess(this); exportError.clear();
+#ifdef Q_OS_WIN
+        const QString input = QDir::toNativeSeparators(exportSource->input);
+        exporter->setProgram(WindowsFile::tool("ffmpeg"));
+#else
         const int descriptor = exportSource->fd;
-        QStringList args{"-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-ss", QString::number(exportJob.start, 'f', 6), "-i", QString("/proc/self/fd/%1").arg(descriptor), "-t", QString::number(exportJob.duration, 'f', 6), "-map", "0:a:0", "-vn"};
+        const QString input = QString("/proc/self/fd/%1").arg(descriptor);
+        exporter->setChildProcessModifier([descriptor] { if (::fcntl(descriptor, F_SETFD, 0) < 0) ::_exit(126); });
+        exporter->setProgram("ffmpeg");
+#endif
+        QStringList args{"-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-ss", QString::number(exportJob.start, 'f', 6), "-i", input, "-t", QString::number(exportJob.duration, 'f', 6), "-map", "0:a:0", "-vn"};
         QStringList filters;
         if (exportJob.fadeIn > 0) filters << "afade=t=in:st=0:d=" + QString::number(exportJob.fadeIn, 'f', 6);
         if (exportJob.fadeOut > 0) filters << "afade=t=out:st=" + QString::number(exportJob.duration - exportJob.fadeOut, 'f', 6) + ":d=" + QString::number(exportJob.fadeOut, 'f', 6);
@@ -923,12 +999,18 @@ public:
         connect(exporter, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) { if (error == QProcess::FailedToStart) finishExport(false, germanOrEnglish("FFmpeg ist nicht verfügbar", "FFmpeg is unavailable")); });
         connect(exporter, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, [this](int code, QProcess::ExitStatus status) { finishExport(code == 0 && status == QProcess::NormalExit, {}); });
         connect(exporter, &QProcess::started, this, [this] { if (exportCanceled) exporter->kill(); });
-        exporter->setChildProcessModifier([descriptor] { if (::fcntl(descriptor, F_SETFD, 0) < 0) ::_exit(126); });
-        exporter->setProgram("ffmpeg"); exporter->setArguments(args);
+        exporter->setArguments(args);
         sourceError.clear();
         if (!exportSourceUnchanged() || (exportJob.proposal && !songResolver->validate(*exportJob.proposal, &sourceError))) {
             finishExport(false, sourceError.isEmpty() ? germanOrEnglish("Aufnahme vor Export verändert", "Recording changed before export") : sourceError); return;
         }
+#ifdef Q_OS_WIN
+        if (!WindowsFile::ToolJob::bind(exporter)) {
+            finishExport(false, germanOrEnglish("Exportprozess konnte nicht vorbereitet werden",
+                                               "Could not prepare export process"));
+            return;
+        }
+#endif
         exporter->start();
     }
     void finishExport(bool ok, QString error) {
@@ -942,6 +1024,10 @@ public:
             }
         }
         if (ok) {
+#ifdef Q_OS_WIN
+            const int result = WindowsFile::publishCopy(exportTemporaryPath, exportSource->destination,
+                                                          QFileInfo(exportJob.output).fileName()).isEmpty() ? -1 : 0;
+#else
             const QByteArray source = QFile::encodeName(exportTemporaryPath), target = QFile::encodeName(exportJob.output);
             // Ein fertiger Export erscheint atomar. Selbst ein zwischenzeitlich angelegtes Ziel bleibt erhalten.
             int result = int(::syscall(SYS_renameat2, AT_FDCWD, source.constData(), AT_FDCWD, target.constData(), RENAME_NOREPLACE));
@@ -949,6 +1035,7 @@ public:
                 result = ::link(source.constData(), target.constData());
                 if (result == 0) ::unlink(source.constData());
             }
+#endif
             if (result != 0) { ok = false; error = germanOrEnglish("Exportziel existiert bereits oder kann nicht geschrieben werden; keine Datei wurde überschrieben", "Export destination already exists or cannot be written; no file was overwritten"); }
         }
         exportDirectory.reset(); exportSource.reset(); exportTemporaryPath.clear();
@@ -1007,7 +1094,7 @@ private:
     MediaPrivate::PlaybackRetry playbackRetry;
     quint64 receptionGeneration = 0, outputGeneration = 0; int readerRetryCount = 0; bool receiving = false, shutDown = false;
     QNetworkAccessManager *network = nullptr; QNetworkReply *resolver = nullptr, *reader = nullptr;
-    MediaPrivate::PulseMonitor *monitor = nullptr;
+    OutputMonitor *monitor = nullptr;
     bool visualizationRequested = false;
     bool stationPreview = false;
     int effectiveVolume = 70;
@@ -1082,6 +1169,15 @@ public:
 };
 MediaEngine::MediaEngine(QString path, QString cache, QObject *parent) : QObject(parent), d(std::make_unique<Impl>(this, std::move(path), std::move(cache))) {}
 MediaEngine::~MediaEngine() = default;
+#ifdef Q_OS_WIN
+void MediaEngine::checkStartup(std::function<void(bool)> completion) {
+    // Die Anfrage läuft in derselben Warteschlange hinter der Initialisierung.
+    d->enqueue([this, completion = std::move(completion)](auto &worker) {
+        QMetaObject::invokeMethod(this, [completion, ready = worker.ready()] { completion(ready); },
+                                  Qt::QueuedConnection);
+    });
+}
+#endif
 PlaybackSnapshot MediaEngine::snapshot() const { return d->snapshot; }
 QVector<Recording> MediaEngine::recordings() const { return d->recordings; }
 QString MediaEngine::recordingsDirectory() const { return d->directory; }

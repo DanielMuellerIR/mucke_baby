@@ -9,13 +9,19 @@
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
+#ifdef Q_OS_WIN
+#include "../../../windows/export/windowsfile.h"
+#else
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace Mucke {
 namespace {
+#ifndef Q_OS_WIN
 constexpr int mappingVersion = 1;
+#endif
 constexpr int maxTracks = 100;
 constexpr int maxCacheFiles = 16;
 constexpr int maxBoundaries = 4096;
@@ -26,6 +32,12 @@ QString invalidSourceText() {
 bool exportable(SongAudioStatus s) {
     return s == SongAudioStatus::Available || s == SongAudioStatus::Partial || s == SongAudioStatus::Approximate;
 }
+#ifdef Q_OS_WIN
+using Source = WindowsFile::Source;
+bool openSource(const QString &directory, const QString &name, Source &out) {
+    return out.open(directory, name);
+}
+#else
 bool basename(const QString &name) {
     return !name.isEmpty() && name != "." && name != ".." && !name.contains('/') &&
            !name.contains('\\') && !name.contains(QChar::Null) && name.toUtf8().size() <= 255;
@@ -65,6 +77,7 @@ bool openSource(const QString &directory, const QString &name, Source &out) {
     out.rev = revision(st);
     return true;
 }
+#endif
 struct Interval { double lower = 0, upper = 0; bool found = false, grouped = false; };
 struct Mapping {
     QString rev, file, failure;
@@ -307,6 +320,11 @@ public:
         pending.clear(); stderrTail.clear(); codec.clear(); group = {}; bad = false; sawStream = false;
         origin = streamDuration = firstPTS = 0; originKnown = false; sampleRate = lastPadding = 0; maxEnd = -1; lastPTS = -1e100;
         process = new QProcess(q);
+#ifdef Q_OS_WIN
+        const QString input = source->input;
+        const QString program = WindowsFile::tool("ffprobe");
+#else
+        const QString program = "ffprobe";
         const int descriptor = source->fd;
         process->setChildProcessModifier([descriptor] {
             if (descriptor != 3 && ::dup2(descriptor, 3) < 0) ::_exit(126);
@@ -316,6 +334,7 @@ public:
         const QString input = "/proc/self/fd/3";
 #else
         const QString input = "/dev/fd/3";
+#endif
 #endif
         QObject::connect(process, &QProcess::readyReadStandardOutput, q, [this] { readOutput(); });
         QObject::connect(process, &QProcess::readyReadStandardError, q, [this] {
@@ -340,8 +359,11 @@ public:
             mapping.failure = germanOrEnglish("Die Audioanalyse hat das Zeitlimit überschritten.", "Audio analysis exceeded its time limit.");
             completeProbe(false);
         });
+#ifdef Q_OS_WIN
+        if (!WindowsFile::ToolJob::bind(process)) { completeProbe(false); return; }
+#endif
         timeout->start(90000);
-        process->start("ffprobe", {"-v", "error", "-select_streams", "a:0", "-show_packets", "-show_streams", "-show_entries",
+        process->start(program, {"-v", "error", "-select_streams", "a:0", "-show_packets", "-show_streams", "-show_entries",
             "packet=pos,size,pts_time,dts_time,duration_time:stream=codec_name,start_time,duration,sample_rate:packet_side_data=discard_padding", "-of", "compact=p=1", input});
     }
     void advance() {
@@ -356,8 +378,12 @@ public:
         if (!pending.isEmpty()) parseLine(pending);
         finishGroup(mapping.size);
         Source current;
+#ifdef Q_OS_WIN
+        const bool unchanged = source && source->unchanged() &&
+#else
         struct stat held {};
         const bool unchanged = source && ::fstat(source->fd, &held) == 0 && revision(held) == mapping.rev &&
+#endif
             openSource(directory, mapping.file, current) && current.rev == mapping.rev;
         if (!unchanged) {
             for (const int index : fileCandidates.value(files[fileIndex])) fail(proposals[candidates[index].trackIndex], SongAudioStatus::MissingFile, invalidSourceText());

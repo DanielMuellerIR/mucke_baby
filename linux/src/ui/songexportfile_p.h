@@ -8,7 +8,12 @@
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#ifdef Q_OS_WIN
+#include "../../../windows/export/windowsfile.h"
+#include "../i18n.h"
+#else
 #include <unistd.h>
+#endif
 #ifdef Q_OS_LINUX
 #include <fcntl.h>
 #include <sys/syscall.h>
@@ -29,6 +34,9 @@ inline QString safeBase(const Track &track) {
         name.chop(1);
     while (name.toUtf8().size() > 160)
         name.chop(1);
+#ifdef Q_OS_WIN
+    if (!name.isEmpty() && !Ntfs::validName(name.toStdWString())) name.prepend('_');
+#endif
     return name.isEmpty() ? QStringLiteral("Mucke") : name;
 }
 inline bool validRange(const SongExportProposal &p, double startOffset, double endOffset,
@@ -49,6 +57,15 @@ struct PublishResult { QString path, error; bool cancelled = false; };
 inline PublishResult publishExact(const QString &source, const QString &directory, QString base,
                                   const std::atomic_bool &cancelled) {
     auto failure = [](QString error) { return PublishResult{{}, std::move(error), false}; };
+#ifdef Q_OS_WIN
+    if (base.isEmpty() || base.startsWith('.') || !Ntfs::validName(base.toStdWString()))
+        return failure(germanOrEnglish("Ungültiger Dateiname", "Invalid filename"));
+    const auto target = Ntfs::Directory::open(directory.toStdWString());
+    const auto result = WindowsFile::publishCopy(source, target, base + ".m4a", &cancelled);
+    if (result.isEmpty() && !cancelled.load())
+        return failure(germanOrEnglish("Die Datei konnte nicht sicher gespeichert werden.", "Could not save the file safely."));
+    return {result, {}, result.isEmpty()};
+#else
     QFile input(source);
     if (!input.open(QIODevice::ReadOnly))
         return failure(input.errorString());
@@ -106,5 +123,6 @@ inline PublishResult publishExact(const QString &source, const QString &director
             return failure(QString::fromLocal8Bit(std::strerror(errno)));
     }
     return failure(QStringLiteral("Too many filename collisions"));
+#endif
 }
 } // namespace Mucke::SongExportFile
