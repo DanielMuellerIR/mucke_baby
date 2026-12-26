@@ -124,7 +124,10 @@ def case(root, work, spec, keep, args):
     # Metadatenwechsel mitten im Frame: dessen erste Bytes behalten 440.
     marker_offset = index[marker_frame][0] + 2
     demux = 'mpga' if codec=='mp3' else 'aac'
-    correction = (1 if rate in (32000,16000) else 2) if codec=='mp3' else (1 if rate==32000 else 0)
+    if codec == 'mp3':
+        correction = 1 if rate in (32000, 16000) and not args.windows_decoder_corrections else 2
+    else:
+        correction = 1 if rate == 32000 else 0
     baseline_path = directory/'baseline.pcm'
     run([args.binary,source,baseline_path,'file',demux])
     baseline = read_pcm(baseline_path)
@@ -140,9 +143,19 @@ def case(root, work, spec, keep, args):
         print(json.dumps(report),flush=True)
         if not keep: baseline_path.unlink()
         return [report]
-    if '-xing-' in name and not args.probe:
-        rejected = subprocess.run([str(x) for x in [args.binary,source,directory/'rejected.pcm','buffer',demux,'0',str(rate),str(correction),str(marker_offset)]],timeout=50)
-        report = dict(case=name,codec=codec,sampleRate=rate,supported=False,reason='Xing/Info-Gapless-Dateiindex: Live-Frameprofil nicht anwendbar.',passed=rejected.returncode==11)
+    reject_vbr = args.windows_cbr_only and vbr
+    if ('-xing-' in name or reject_vbr) and not args.probe:
+        if reject_vbr:
+            assert len({data[offset+2] >> 4 for offset, _, _ in index}) > 1, 'VBR-Fixture ohne wechselnde MP3-Bitrate'
+        mode = 'initial' if reject_vbr and args.initial_live else 'buffer'
+        command = [args.binary, source, directory/'rejected.pcm', mode, demux, '0', rate, correction, marker_offset]
+        if mode == 'initial':
+            initial_count = math.ceil(1/duration - .000001) + math.ceil(3/duration - .000001)
+            command.append(index[initial_count][0])
+        rejected = subprocess.run([str(x) for x in command], timeout=50)
+        reason = ('Wechselnde MP3-Frame-Bitrate; Windows spielt live.' if reject_vbr
+            else 'Xing/Info-Gapless-Dateiindex: Live-Frameprofil nicht anwendbar.')
+        report = dict(case=name,codec=codec,sampleRate=rate,supported=False,reason=reason,passed=rejected.returncode==11)
         (directory/'report.json').write_text(json.dumps([report],indent=2)+'\n')
         print(json.dumps(report),flush=True)
         if not keep: baseline_path.unlink()
@@ -209,7 +222,15 @@ def main():
     parser.add_argument('--binary',type=pathlib.Path,help='Pfad zur PCM-Binary')
     parser.add_argument('--fixtures',type=pathlib.Path,help='vorab erzeugte Case-Ordner; benötigt kein FFmpeg')
     parser.add_argument('--probe',action='store_true',help='reine Callback-Probe auch für noch nicht freigegebene VLC-Versionen')
+    parser.add_argument('--windows-decoder-corrections', action='store_true',
+        help='Windows-Prüfprofil mit zwei MP3-Korrekturframes auch bei 32/16 kHz verwenden')
+    parser.add_argument('--windows-cbr-only', action='store_true',
+        help='Ablehnung von MP3-Fixtures mit wechselnder Frame-Bitrate erwarten')
     args = parser.parse_args()
+    if args.windows_decoder_corrections and not args.no_build:
+        parser.error('--windows-decoder-corrections braucht eine Windows-Prüfbinary und --no-build')
+    if args.windows_cbr_only and (not args.windows_decoder_corrections or args.probe):
+        parser.error('--windows-cbr-only braucht den Windows-Produktionspuffer mit --windows-decoder-corrections')
     root = pathlib.Path(__file__).resolve().parents[1]
     work = args.work.resolve(); work.mkdir(parents=True,exist_ok=True)
     if args.fixtures: args.fixtures = args.fixtures.resolve()
@@ -221,6 +242,9 @@ def main():
         if not args.case or spec[0] in args.case:
             reports += case(root,work,spec,args.keep_pcm,args)
     summary = dict(libvlc=version,probe=args.probe,passed=all(x['passed'] for x in reports),reports=reports)
+    if args.windows_decoder_corrections:
+        summary['windowsDecoderCorrections'] = True
+        summary['windowsCbrOnly'] = args.windows_cbr_only
     (work/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
     assert reports and summary['passed'], 'PCM-/Clock-Gate fehlgeschlagen; report.json/summary.json prüfen'
 

@@ -13,7 +13,9 @@ DecoderProfile verifiedWindowsTimeshiftProfile(QString codec, int decodedSampleR
     const bool standardRate = rate == 48000 || rate == 44100 || rate == 32000;
     const bool lowerMp3Rate = mp3 && (rate == 24000 || rate == 22050 || rate == 16000);
     if ((mp3 || aac) && (standardRate || lowerMp3Rate) && QByteArray(vlcVersion).startsWith("3.")) {
-        profile.clockCorrectionFrames = mp3 ? ((rate == 32000 || rate == 16000) ? 1 : 2) : (rate == 32000 ? 1 : 0);
+        // Bei 32/16 kHz blieb mit einem Frame ein vollständiger MP3-Frame
+        // zu viel im Windows-PCM. Zwei Frames sind der neue Prüfkandidat.
+        profile.clockCorrectionFrames = mp3 ? 2 : (rate == 32000 ? 1 : 0);
         profile.verified = true;
     }
 #else
