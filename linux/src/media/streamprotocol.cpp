@@ -3,14 +3,33 @@
 #include <QRegularExpression>
 #include <QStringConverter>
 #include <QXmlStreamReader>
-#include <iconv.h>
-#include <cerrno>
 #include <algorithm>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <limits>
+#include <string>
+#else
+#include <iconv.h>
+#endif
 namespace Mucke::MediaPrivate {
 QString decodeText(const QByteArray &bytes) {
     QStringDecoder utf8(QStringDecoder::Utf8);
     QString text = utf8(bytes);
     if (!utf8.hasError()) return text;
+#ifdef Q_OS_WIN
+    // CP932 entspricht der japanischen Windows-Codepage. Bei ungültigen
+    // Bytefolgen bleibt der bestehende Latin-1-Fallback wirksam.
+    if (bytes.size() <= (std::numeric_limits<int>::max)()) {
+        constexpr UINT japaneseCodePage = 932;
+        const int length = int(bytes.size());
+        const int size = MultiByteToWideChar(japaneseCodePage, MB_ERR_INVALID_CHARS, bytes.constData(), length, nullptr, 0);
+        if (size > 0) {
+            std::wstring output(size, L'\0');
+            if (MultiByteToWideChar(japaneseCodePage, MB_ERR_INVALID_CHARS, bytes.constData(), length, output.data(), size) == size)
+                return QString::fromWCharArray(output.data(), size);
+        }
+    }
+#else
     iconv_t converter = iconv_open("UTF-8", "CP932");
     if (converter != reinterpret_cast<iconv_t>(-1)) {
         QByteArray output(bytes.size() * 4 + 4, '\0');
@@ -20,6 +39,7 @@ QString decodeText(const QByteArray &bytes) {
         iconv_close(converter);
         if (ok) return QString::fromUtf8(output.constData(), output.size() - qsizetype(available));
     }
+#endif
     return QString::fromLatin1(bytes);
 }
 bool needsResolution(const QUrl &url) {
