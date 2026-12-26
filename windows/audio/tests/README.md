@@ -60,9 +60,14 @@ abgelehnte Formate und der erste Einstieg in den gefüllten Livepuffer
 werden geprüft.
 
 ```text
-python3 linux/tests/timeshift_verify.py --no-build --binary <Test-EXE-oder-Adapter> --work <Testordner>/seek
-python3 linux/tests/timeshift_verify.py --no-build --binary <Test-EXE-oder-Adapter> --work <Testordner>/initial --initial-live --target 0
+python3 linux/tests/timeshift_verify.py --no-build --binary <Test-EXE-oder-Adapter> --work <Testordner>/seek --windows-decoder-corrections --windows-cbr-only
+python3 linux/tests/timeshift_verify.py --no-build --binary <Test-EXE-oder-Adapter> --work <Testordner>/initial --windows-decoder-corrections --windows-cbr-only --initial-live --target 0
 ```
+
+`--windows-decoder-corrections` wählt den Windows-Kandidaten mit zwei
+MP3-Korrekturframes auch bei 32 und 16 kHz. `--windows-cbr-only` verlangt
+die Ablehnung von MP3-Fixtures mit wechselnder Frame-Bitrate, darunter
+eine Fixture mit Bitratenwechsel nach Freigabe des Livepuffers.
 
 Python und FFmpeg können auf einem separaten Testrechner laufen. Dann
 übergibt ein lokaler Adapter `--version` oder die Argumente
