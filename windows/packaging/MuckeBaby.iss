@@ -85,6 +85,8 @@ function OpenLaunchLease(FileName: String; DesiredAccess, ShareMode: LongWord;
 function CloseLaunchLease(Handle: THandle): LongInt;
   external 'CloseHandle@kernel32.dll stdcall uninstallonly';
 
+function ReplaceLauncher(Source, Destination: String; Flags: LongWord): LongInt;
+  external 'MoveFileExW@kernel32.dll stdcall setuponly';
 function PathAttributes(FileName: String): LongWord;
   external 'GetFileAttributesW@kernel32.dll stdcall setuponly';
 function CreatePackageFolder(FileName: String; SecurityAttributes: THandle): LongInt;
@@ -146,12 +148,19 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
+  Installed, Candidate: String;
 begin
   if CurStep <> ssPostInstall then
     Exit;
-  StageFailed := not Exec(ExpandConstant('{tmp}\MuckeStageCheck.exe'),
-    '--stage ' + PackageFolder + ' "' + ExpandConstant('{app}') + '"',
-    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Installed := ExpandConstant('{app}\MuckeBabyLauncher.exe');
+  Candidate := PackageDirectory('') + '\MuckeBabyLauncher.new';
+  { Nur ein unbenutzter Starter kann atomar ersetzt werden. Bei laufender
+    App schreibt der bisherige Starter selbst den kompatiblen Zustand. }
+  if FileCopy(ExpandConstant('{tmp}\MuckeStageCheck.exe'), Candidate, True) then
+    if ReplaceLauncher(Candidate, Installed, $00000009) = 0 then
+      DeleteFile(Candidate);
+  StageFailed := not Exec(Installed, '--stage ' + PackageFolder,
+    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
   if not StageFailed then
     StageFailed := ResultCode <> 0;
   if StageFailed then

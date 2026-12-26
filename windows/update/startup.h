@@ -2,7 +2,7 @@
 
 namespace Mucke {
 
-// Erst nach erfolgreichem Fensterstart, vor der Verarbeitung von Benutzeraktionen.
+// Erst melden, wenn Daten, Steuerung und Wiedergabe bereit sind, auch ohne Fenster.
 void signalWindowsUpdateReady();
 
 }

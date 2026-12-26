@@ -21,6 +21,7 @@ constexpr wchar_t stateLockName[] = L"mucke-install.lock";
 constexpr wchar_t stateName[] = L"mucke-install.state";
 constexpr wchar_t stagedStateName[] = L"mucke-install.state.new";
 constexpr wchar_t readyVariable[] = L"MUCKE_WINDOWS_STARTUP_EVENT";
+constexpr wchar_t leaseVariable[] = L"MUCKE_WINDOWS_LAUNCH_LEASE";
 constexpr DWORD startupDeadline = 45000;
 
 class Handle {
@@ -129,11 +130,13 @@ HANDLE start(const fs::path &program, const std::vector<std::wstring> &arguments
     const auto eventNumber = ready ? std::to_wstring(reinterpret_cast<UINT_PTR>(ready)) : std::wstring{};
     const auto environmentSet = SetEnvironmentVariableW(readyVariable, ready ? eventNumber.c_str() : nullptr);
     PROCESS_INFORMATION process{};
-    const auto started = (!ready || environmentSet)
+    const auto leaseSet = SetEnvironmentVariableW(leaseVariable, lease ? L"1" : nullptr);
+    const auto started = (!ready || environmentSet) && (!lease || leaseSet)
         && CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, lease != nullptr,
                           lease ? EXTENDED_STARTUPINFO_PRESENT : 0, nullptr, program.parent_path().c_str(),
                           &startup.StartupInfo, &process);
     SetEnvironmentVariableW(readyVariable, nullptr);
+    SetEnvironmentVariableW(leaseVariable, nullptr);
     if (lease) DeleteProcThreadAttributeList(startup.lpAttributeList);
     if (!started) return nullptr;
     CloseHandle(process.hThread);
@@ -151,15 +154,13 @@ int waitForExit(HANDLE process) {
     return static_cast<int>(result);
 }
 
-bool awaitConfirmation(HANDLE process, HANDLE ready) {
-    HANDLE signals[]{process, ready};
-    const auto result = WaitForMultipleObjects(2, signals, FALSE, startupDeadline);
-    // Bei einem frühen Prozessende erhält das Prozesssignal Vorrang.
-    if (result == WAIT_OBJECT_0 + 1 && WaitForSingleObject(process, 300) == WAIT_TIMEOUT) return true;
-    if (result != WAIT_OBJECT_0 && WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
-        // Das Startsignal muss vor Wiedergabe, Aufnahme und Benutzereingaben erfolgen.
-        TerminateProcess(process, ERROR_TIMEOUT);
-        WaitForSingleObject(process, INFINITE);
+bool controlOnly(const std::vector<std::wstring> &arguments) {
+    if (arguments.empty()) return false;
+    if (arguments.front().empty() || arguments.front().front() != L'-') return true;
+    for (const auto &arg : arguments) {
+        if (arg == L"--version" || arg == L"-v" || arg == L"--help" || arg == L"--help-all" ||
+            arg == L"-h" || arg == L"--status" || arg == L"--stop" || arg == L"--pause" ||
+            arg == L"--screenshots" || arg.rfind(L"--screenshots=", 0) == 0) return true;
     }
     return false;
 }
@@ -189,7 +190,11 @@ int launch(const fs::path &root, const std::vector<std::wstring> &arguments) {
             return 0;
         }
 
-        if (!state->pending.empty() || !state->trial.empty()) {
+        // Eine kurze Abfrage ist kein Teststart. Auch beim ersten Setup
+        // darf sie den vorbereiteten Stand weder bestätigen noch verwerfen.
+        if (controlOnly(arguments)) {
+            if (active.empty()) active = state->pending;
+        } else if (!state->pending.empty() || !state->trial.empty()) {
             trial = beginTrial(*state);
             // Bei einem Schreibfehler bleibt die vorhandene App startbar.
             if (!writeState(root, *state)) trial.clear();
@@ -200,7 +205,12 @@ int launch(const fs::path &root, const std::vector<std::wstring> &arguments) {
         const Handle ready(CreateEventW(&inherit, TRUE, FALSE, nullptr));
         const Handle process(ready && haveExecutable(root, trial)
             ? start(executable(root, trial), arguments, lease.get(), ready.get()) : nullptr);
-        const bool confirmed = process && awaitConfirmation(process.get(), ready.get());
+        HANDLE signals[]{process.get(), ready.get()};
+        const auto result = process ? WaitForMultipleObjects(2, signals, FALSE, startupDeadline) : WAIT_FAILED;
+        const bool confirmed = result == WAIT_OBJECT_0 + 1 && WaitForSingleObject(process.get(), 300) == WAIT_TIMEOUT;
+        // Auch eine langsame Instanz kann bereits aufzeichnen. Bei einem
+        // Timeout nie abschießen oder eine zweite Version parallel starten.
+        const bool stillRunning = !confirmed && process && WaitForSingleObject(process.get(), 0) == WAIT_TIMEOUT;
         {
             const Handle lock(lockState(root));
             if (lock) {
@@ -208,7 +218,7 @@ int launch(const fs::path &root, const std::vector<std::wstring> &arguments) {
                 if (state && finishTrial(*state, trial, confirmed)) writeState(root, *state);
             }
         }
-        if (confirmed) return waitForExit(process.get());
+        if (confirmed || stillRunning) return waitForExit(process.get());
     }
 
     if (!haveExecutable(root, active))

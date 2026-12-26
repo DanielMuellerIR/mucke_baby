@@ -27,7 +27,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     auto **args = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!args) return 1;
     const bool raise = count == 2 && std::wstring_view(args[1]) == L"--mucke-raise-existing";
+    const bool version = count == 2 && std::wstring_view(args[1]) == L"--version";
     LocalFree(args);
+    if (version) return 0;
     if (raise) {
         std::ofstream(root / (label + L"-raised")).put('*');
         return 0;

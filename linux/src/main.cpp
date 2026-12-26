@@ -9,6 +9,7 @@
 #include "wincontrol.h"
 #include "winsession.h"
 #include "update/startup.h"
+#include <QProcess>
 #else
 #include "integration/mpris.h"
 #include "integration/sleepmonitor.h"
@@ -179,6 +180,18 @@ int main(int argc,char **argv) {
         return parser.isSet("status") ? writeCLIOutput(response.bytes, 0) : 0;
     }
     if(parser.isSet("status")||parser.isSet("stop")||parser.isSet("pause")){std::fprintf(stderr,"No running MuckeBaby instance\n");return 1;}
+#ifdef Q_OS_WIN
+    // Ein Taskleisten-Pin kann direkt auf die versionierte EXE zeigen.
+    // Auch dieser Start muss die Installationssperre des Starters erben.
+    const bool launched = qgetenv("MUCKE_WINDOWS_LAUNCH_LEASE") == "1";
+    qunsetenv("MUCKE_WINDOWS_LAUNCH_LEASE");
+    QDir package(QCoreApplication::applicationDirPath());
+    if (!launched && package.cdUp() && package.dirName().compare("versions", Qt::CaseInsensitive) == 0 &&
+        package.cdUp() && package.exists("mucke-install.state")) {
+        const auto launcher = package.filePath("MuckeBabyLauncher.exe");
+        return QProcess::startDetached(launcher, app.arguments().mid(1)) ? 0 : 1;
+    }
+#endif
     QLockFile instanceLock(dataDir+QStringLiteral("/.instance.lock"));
     instanceLock.setStaleLockTime(0);
     if(!instanceLock.tryLock(0)){std::fprintf(stderr,"Application data are already in use\n");return 1;}
@@ -354,7 +367,7 @@ int main(int argc,char **argv) {
 #endif
     if(window){window->show();if(!store.lastError().isEmpty())QTimer::singleShot(0,window.get(),[&]{QMessageBox::warning(window.get(),germanOrEnglish("Daten geschützt","Protected data"),store.lastError());});}
 #ifdef Q_OS_WIN
-    if (window && !parser.isSet("screenshots") && qEnvironmentVariableIsSet("MUCKE_WINDOWS_STARTUP_EVENT")) {
+    if (!parser.isSet("screenshots") && qEnvironmentVariableIsSet("MUCKE_WINDOWS_STARTUP_EVENT")) {
         // Ein Hinweis auf erfolgreich wiederhergestellte Daten ist kein
         // Startfehler. Erst den Store, die Pipe und den echten Player abwarten.
         engine.checkStartup([&](bool ready) {

@@ -13,7 +13,7 @@ Die Skripte erwarten einen vollständigen Windows-x64-Build mit
 Senderliste. Für das Setup wird Inno Setup ab 6.3 mit `ISCC.exe` verwendet.
 
 ```powershell
-powershell -NoProfile -File windows/packaging/build-installer.ps1 `
+pwsh -NoProfile -File windows/packaging/build-installer.ps1 `
     -RuntimeDir C:\build\mucke-runtime `
     -LauncherExe C:\build\MuckeBabyLauncher.exe `
     -OutputDir C:\build\setup `
@@ -28,16 +28,23 @@ und fremde Dateien bleiben erhalten. Wiederholt das Setup einen abgebrochenen
 Versuch, installiert es in einem frischen Ordner `versions\<Version>-retry-<n>`.
 Vorhandene Ordner bleiben bei der Installation unangetastet. Der Starter
 öffnet den im Zustand registrierten Ordner. Ein vorbereiteter, laufender
-oder älterer Stand kann nicht erneut installiert werden. Änderungen am
-stabilen Starter benötigen eine eigene Migration.
+oder älterer Stand kann nicht erneut installiert werden. Das Setup ersetzt
+den Starter atomar, wenn er frei ist. Bei laufender App schreibt der bisherige
+Starter den Installationszustand selbst. Erkennt er einen neuen Ordnernamen
+nicht, bleibt die bisherige Version unverändert. Neue Starter müssen den
+bisherigen Installationszustand weiterhin lesen können.
 
 Das Setup schaltet B erst nach vollständiger Installation für den nächsten
 Start frei. Dann hält der Starter eine unter Windows vererbte Dateisperre,
 bis die App beendet ist. Ein weiterer Aufruf aktiviert über die laufende App
 das Hauptfenster. Eine neue Version wird aktiv, sobald sie den normalen
 Appstart bestätigt. Wird ein Startversuch unterbrochen oder bleibt dessen
-Bestätigung aus, startet die letzte bestätigte Version. Eine beim Start
-blockierte neue Version erhält bis zu 45 Sekunden für die Rückmeldung.
+Bestätigung aus, bleibt die letzte bestätigte Version verfügbar. Für die
+Rückmeldung sind 45 Sekunden vorgesehen. Eine weiterhin laufende App wird
+auch nach Ablauf der Frist weder beendet noch durch eine zweite Version
+ergänzt. Dann greift der Rückfall beim nächsten regulären Start. Direktstarts
+der installierten App, etwa von der Taskleiste, verwenden ebenfalls den Starter.
+Eine Versionsabfrage verbraucht keinen Teststart.
 Gemeinsame Nutzerdaten werden nicht zurückgesetzt. Vor einem Release mit
 neuem Datenformat muss dessen Verträglichkeit mit der Vorversion geprüft
 werden.
@@ -90,7 +97,7 @@ vollständigen Windows-Paketwechsel in einer x64-MSVC-Entwicklerkonsole
 ausführen
 
 ```powershell
-powershell -NoProfile -File windows/packaging/tests/probe.ps1 `
+pwsh -NoProfile -File windows/packaging/tests/probe.ps1 `
     -LauncherExe C:\build\MuckeBabyLauncher.exe -Iscc 'C:\Pfad\zu\ISCC.exe'
 ```
 

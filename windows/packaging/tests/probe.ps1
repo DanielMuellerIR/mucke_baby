@@ -69,6 +69,10 @@ try {
     $installerB = Build-Probe 2
     $installerC = Build-Probe 3
     Install-Probe $installerA
+    # Ein unterscheidbarer, weiterhin ausführbarer voriger Starter.
+    $stream = [IO.File]::Open($installedLauncher, 'Append')
+    try { $stream.WriteByte(0) } finally { $stream.Dispose() }
+    $originalLauncher = (Get-FileHash $installedLauncher).Hash
     $a = Start-Process -FilePath $installedLauncher -PassThru
     $recording = Join-Path $data 'recording.sample'
     $recordingStarted = { (Test-Path -LiteralPath $recording) -and (Installed-State)[1] -eq '1.0.1' }
@@ -97,6 +101,9 @@ try {
     New-Item -ItemType File -Path (Join-Path $data 'stop-recording') | Out-Null
     Require ($a.WaitForExit(15000)) 'A beendet sich nicht.'
     $original = (Get-FileHash -LiteralPath $recording).Hash
+    Require ((Get-FileHash $installedLauncher).Hash -eq $originalLauncher) 'Laufender Starter wurde ersetzt.'
+    $query = Start-Process -FilePath $installedLauncher -ArgumentList '--version' -Wait -PassThru
+    Require ($query.ExitCode -eq 0 -and (Installed-State)[2] -eq '1.0.2-retry-1') 'Versionsabfrage verwarf B.'
     $b = Start-Process -FilePath $installedLauncher -Wait -PassThru
     Require ($b.ExitCode -eq 0 -and (Installed-State)[1] -eq '1.0.2-retry-1') 'B wurde nicht aktiviert.'
     Install-Probe $installerA 7
@@ -107,6 +114,7 @@ try {
     $unknown = Join-Path $partial 'MuckeBaby.exe'
     Set-Content -LiteralPath $unknown -Value 'unowned fixture'
     Install-Probe $installerC
+    Require ((Get-FileHash $installedLauncher).Hash -eq (Get-FileHash $launcher).Hash) 'Freier Starter blieb veraltet.'
     Require ((Installed-State)[2] -eq '1.0.3-retry-1') 'Der abgebrochene Versuch blockierte C.'
     Require ((Get-Content -LiteralPath $unknown) -eq 'unowned fixture') 'Fremder Paketpfad wurde überschrieben.'
     $fallback = Start-Process -FilePath $installedLauncher -Wait -PassThru
