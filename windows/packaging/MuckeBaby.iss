@@ -72,10 +72,10 @@ var
   UninstallLease: THandle;
 
 function OpenLaunchLease(FileName: String; DesiredAccess, ShareMode: LongWord;
-  SecurityAttributes: LongWord; CreationDisposition, Flags: LongWord;
+  SecurityAttributes: THandle; CreationDisposition, Flags: LongWord;
   TemplateFile: THandle): THandle;
   external 'CreateFileW@kernel32.dll stdcall uninstallonly';
-function CloseLaunchLease(Handle: THandle): Boolean;
+function CloseLaunchLease(Handle: THandle): LongInt;
   external 'CloseHandle@kernel32.dll stdcall uninstallonly';
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -113,13 +113,14 @@ begin
     Die Sperre gilt bis zum Ende. FILE_SHARE_DELETE gestattet das Entfernen der Sperrdatei. }
   UninstallLease := OpenLaunchLease(ExpandConstant('{app}\mucke-launch.lock'),
     $C0000000, $00000004, 0, 4, $00200000, 0);
-  Result := UninstallLease <> INVALID_HANDLE_VALUE;
+  { CreateFileW meldet einen Fehler mit einheitlich gesetzten unteren 32 Handle-Bits. }
+  Result := LongWord(UninstallLease) <> $FFFFFFFF;
   if not Result then
     SuppressibleMsgBox(CustomMessage('CloseBeforeUninstall'), mbError, MB_OK, IDOK);
 end;
 
 procedure DeinitializeUninstall;
 begin
-  if (UninstallLease <> 0) and (UninstallLease <> INVALID_HANDLE_VALUE) then
+  if (UninstallLease <> 0) and (LongWord(UninstallLease) <> $FFFFFFFF) then
     CloseLaunchLease(UninstallLease);
 end;
