@@ -199,16 +199,36 @@ class UIFlowTest final : public QObject {
         QCOMPARE(view->rowViewportPosition(view->rowAt(0)), -7);
     }
     void longTitleScrollsAndRestarts() {
-        Console::ScrollingTitle scroll;
-        auto *label = new QLabel(QString(150, 'W'));
+        // Viewport-Breiten innerhalb eines Fensters prüfen, unabhängig vom nativen Fensterlimit.
+        QWidget window;
+        window.resize(620, 85);
+        Console::ScrollingTitle scroll(&window);
+        auto *label = new QLabel(QString(36, 'W'));
+        auto titleFont = label->font();
+        titleFont.setPixelSize(14);
+        label->setFont(titleFont);
         label->setFixedSize(label->sizeHint());
-        scroll.setWidget(label); scroll.resize(180, 50); scroll.show();
-        QTRY_VERIFY(scroll.horizontalScrollBar()->maximum() > 0);
-        QTRY_VERIFY_WITH_TIMEOUT(scroll.horizontalScrollBar()->value() > 20, 4000);
-        scroll.restart(); QCOMPARE(scroll.horizontalScrollBar()->value(), 0);
-        scroll.resize(label->width() + 100, 50);
-        QTRY_COMPARE(scroll.horizontalScrollBar()->maximum(), 0);
-        QTest::qWait(2000); QCOMPARE(scroll.horizontalScrollBar()->value(), 0);
+        scroll.setWidget(label);
+        scroll.resize(180, 50);
+        window.show();
+        auto *bar = scroll.horizontalScrollBar();
+        QTRY_VERIFY(bar->maximum() > 0);
+        QTRY_VERIFY_WITH_TIMEOUT(bar->value() > 20, 4000);
+
+        scroll.restart();
+        QCOMPARE(bar->value(), 0);
+        QTest::qWait(250);
+        QCOMPARE(bar->value(), 0);
+
+        const int fitWidth = label->width() + 40;
+        QVERIFY(fitWidth <= window.width());
+        scroll.resize(fitWidth, 50);
+        QTRY_COMPARE(bar->maximum(), 0);
+        QSignalSpy movements(bar, &QScrollBar::valueChanged);
+        QTest::qWait(2000);
+        QCOMPARE(bar->maximum(), 0);
+        QCOMPARE(bar->value(), 0);
+        QVERIFY(movements.isEmpty());
     }
     void adaptiveActionsKeepEveryActionReachable() {
         Console::AdaptiveActions bar("More");
