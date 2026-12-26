@@ -82,7 +82,7 @@ class BoundedDownload final : public QObject {
         return true;
     }
 
-    void request(const QUrl &url) {
+    void fetch(const QUrl &url) {
         if (!allowedHttpsUrl(url, hosts)) {
             complete(false);
             return;
@@ -113,7 +113,7 @@ class BoundedDownload final : public QObject {
             if (reply->error() == QNetworkReply::NoError && !target.isEmpty()) {
                 const auto next = reply->url().resolved(target);
                 disposeReply();
-                if (++redirects <= 5) request(next);
+                if (++redirects <= 5) fetch(next);
                 else complete(false);
                 return;
             }
@@ -141,7 +141,7 @@ public:
         finished = std::move(done);
         progress = std::move(report);
         deadline.start(timeout);
-        request(url);
+        fetch(url);
     }
 };
 
