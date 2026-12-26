@@ -42,6 +42,9 @@ class MediaEngine::Impl {};
 MediaEngine::MediaEngine(QString, QString, QObject *parent) : QObject(parent) {}
 MediaEngine::~MediaEngine() = default;
 PlaybackSnapshot MediaEngine::snapshot() const { return playback; }
+#ifdef Q_OS_WIN
+void MediaEngine::trackExportPublication(QThread *) {}
+#endif
 void MediaEngine::prepareSongExports(QString request, QVector<Track>) {
     ++preparations;
     auto proposals = fixture;

@@ -23,6 +23,7 @@
 #include <array>
 #include <QtWidgets>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <memory>
 
@@ -196,6 +197,10 @@ class MainWindow::Impl {
     QString notice;
     QTimer runtimeTimer;
     QTimer geometrySaveTimer;
+#ifdef Q_OS_WIN
+    QTimer updateTimer;
+    std::function<bool()> restartForUpdate;
+#endif
     bool capturing = false;
     int uiZoom = 0;
     QAction *zoomIn = nullptr, *zoomOut = nullptr, *zoomReset = nullptr;
@@ -228,10 +233,29 @@ class MainWindow::Impl {
         });
         if (!screenshotRun && store->settings()["updateChecks"].toBool(false)) {
             QTimer::singleShot(3000, q, [this] {
-                if (store->settings()["updateChecks"].toBool(false) && !capturing)
-                    checkForUpdates(q, true);
+                if (store->settings()["updateChecks"].toBool(false) && !capturing) {
+                    checkUpdates(true);
+#ifdef Q_OS_WIN
+                    updateTimer.start();
+#endif
+                }
             });
         }
+#ifdef Q_OS_WIN
+        if (!screenshotRun) {
+            updateTimer.setInterval(std::chrono::hours(24));
+            updateTimer.setTimerType(Qt::PreciseTimer);
+            QObject::connect(&updateTimer, &QTimer::timeout, q, [this] {
+                if (!capturing) checkUpdates(true);
+            });
+            const auto updateSchedule = [this] {
+                if (!store->settings()["updateChecks"].toBool(false)) updateTimer.stop();
+                else if (!updateTimer.isActive()) updateTimer.start();
+            };
+            QObject::connect(store, &LibraryStore::settingsChanged, q, updateSchedule);
+            updateSchedule();
+        }
+#endif
         uiZoom = std::clamp(store->settings()["uiZoom"].toInt(), minimumZoom, maximumZoom);
         auto language = store->settings()["language"].toString();
         if (language == "de" || language == "en")
@@ -748,11 +772,18 @@ class MainWindow::Impl {
                     germanOrEnglish("Natives Internetradio mit Qt 6 und libVLC.\nEigener Quellcode unter MIT-Lizenz.",
                         "Native internet radio with Qt 6 and libVLC.\nProject source code is licensed under MIT."));
         });
-        help->addAction(germanOrEnglish("Nach Updates suchen …", "Check for updates …"), q, [this] { checkForUpdates(q); });
+        help->addAction(germanOrEnglish("Nach Updates suchen …", "Check for updates …"), q, [this] { checkUpdates(); });
         help->addAction(germanOrEnglish("Quellcode und Lizenzen", "Source code and licenses"), q, [] {
             QDesktopServices::openUrl(
                 QUrl("https://github.com/DanielMuellerIR/mucke_baby/blob/master/THIRD-PARTY.md"));
         });
+#ifdef Q_OS_WIN
+        const auto licenses = QCoreApplication::applicationDirPath() + "/licenses";
+        if (QFileInfo::exists(licenses + "/THIRD-PARTY.md"))
+            help->addAction(germanOrEnglish("Lizenzordner öffnen", "Open licenses folder"), q, [licenses] {
+                QDesktopServices::openUrl(QUrl::fromLocalFile(licenses));
+            });
+#endif
         help->addSeparator();
         help->addAction(germanOrEnglish("Impressum", "Legal notice"), q,
                         [] { QDesktopServices::openUrl(QUrl("https://dm0.de/impressum.html")); });
@@ -2252,6 +2283,9 @@ class MainWindow::Impl {
                                   ? germanOrEnglish("Speichern fehlgeschlagen: ", "Saving failed: ") + result->error
                                   : germanOrEnglish("Gespeichert: ", "Saved: ") + result->path);
             });
+#ifdef Q_OS_WIN
+            media->trackExportPublication(saveWorker);
+#endif
             QObject::connect(saveWorker, &QThread::finished, saveWorker, &QObject::deleteLater);
             setSaving(true);
             hint->setText(germanOrEnglish("Ausschnitt wird gespeichert …", "Saving clip …"));
@@ -2264,6 +2298,37 @@ class MainWindow::Impl {
         if (previewing)
             media->stopPreview();
         Q_UNUSED(close);
+    }
+    void checkUpdates(bool quiet = false) {
+#ifdef Q_OS_WIN
+        checkForUpdates(q, quiet, [this] {
+            if (QApplication::activeModalWidget()) {
+                return germanOrEnglish("Schließe zuerst das geöffnete Dialogfenster.",
+                                       "Close the open dialog first.");
+            }
+            switch (media->updateRestartActivity()) {
+            case UpdateRestartActivity::Recording:
+                return germanOrEnglish("Beende zuerst die Aufnahme.", "Stop the recording first.");
+            case UpdateRestartActivity::Exporting:
+                return germanOrEnglish("Warte, bis der Export abgeschlossen ist.",
+                                       "Wait for the export to finish.");
+            case UpdateRestartActivity::Previewing:
+                return germanOrEnglish("Beende zuerst die Vorschau.", "Stop the preview first.");
+            case UpdateRestartActivity::Timeshift:
+                return germanOrEnglish("Wechsle zuerst zur Live-Wiedergabe.", "Return to live playback first.");
+            case UpdateRestartActivity::Idle:
+                break;
+            }
+            if (!restartForUpdate || !restartForUpdate()) {
+                return germanOrEnglish("Der Neustart konnte nicht eingeleitet werden. Beende und öffne die App erneut.",
+                                       "Could not start the restart process. Quit and reopen the app.");
+            }
+            QCoreApplication::exit(0);
+            return QString{};
+        });
+#else
+        checkForUpdates(q, quiet);
+#endif
     }
     void settings(int initialPage = 0) {
         auto original = store->settings();
@@ -2283,7 +2348,14 @@ class MainWindow::Impl {
         language->addItem("English", "en");
         language->setCurrentIndex(std::max(0, language->findData(original["language"].toString("system"))));
         form->addRow(germanOrEnglish("Sprache (nach Neustart)", "Language (after restart)"), language);
-        auto *updateChecks = new QCheckBox(germanOrEnglish("Beim Start nach Updates suchen", "Check for updates on startup"));
+        auto *updateChecks = new QCheckBox(
+#ifdef Q_OS_WIN
+            germanOrEnglish("Beim Start und alle 24 Stunden nach Updates suchen",
+                            "Check for updates on startup and every 24 hours")
+#else
+            germanOrEnglish("Beim Start nach Updates suchen", "Check for updates on startup")
+#endif
+        );
         updateChecks->setObjectName("updateChecks");
         updateChecks->setChecked(original["updateChecks"].toBool(false));
         form->addRow(updateChecks);
@@ -2919,4 +2991,7 @@ void MainWindow::showMiniPlayer() { d->miniPlayer(); }
 void MainWindow::showVisualizer() { d->fullScreen(); }
 void MainWindow::applyTheme(QString id) { d->applyTheme(id); }
 bool MainWindow::captureScreenshots(QString directory) { return d->capture(directory); }
+#ifdef Q_OS_WIN
+void MainWindow::setWindowsUpdateRestart(std::function<bool()> restart) { d->restartForUpdate = std::move(restart); }
+#endif
 } // namespace Mucke

@@ -4,7 +4,13 @@
 #include <QObject>
 #include <functional>
 #include <memory>
+#ifdef Q_OS_WIN
+class QThread;
+#endif
 namespace Mucke {
+#ifdef Q_OS_WIN
+enum class UpdateRestartActivity { Idle, Recording, Exporting, Previewing, Timeshift };
+#endif
 class MediaEngine : public QObject {
     Q_OBJECT
 public:
@@ -13,6 +19,8 @@ public:
     PlaybackSnapshot snapshot() const;
 #ifdef Q_OS_WIN
     void checkStartup(std::function<void(bool)>);
+    UpdateRestartActivity updateRestartActivity() const;
+    void trackExportPublication(QThread *worker);
 #endif
     QVector<Recording> recordings() const;
     QString recordingsDirectory() const;

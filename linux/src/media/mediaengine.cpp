@@ -75,6 +75,16 @@ public:
     PlaybackSnapshot state;
 #ifdef Q_OS_WIN
     bool ready() const { return instance && player && !shutDown; }
+    UpdateRestartActivity updateRestartActivity() const {
+        const bool receptionInProgress = state.state != PlaybackState::Stopped && state.state != PlaybackState::Error;
+        if (recorder.active() || (state.recordRequested && (receptionInProgress || resumeAfterWake)))
+            return UpdateRestartActivity::Recording;
+        if (!exportIDs.isEmpty()) return UpdateRestartActivity::Exporting;
+        if (state.previewActive || (stationPreview && receptionInProgress))
+            return UpdateRestartActivity::Previewing;
+        if (state.timeshiftPaused || state.delaySeconds > 3.5) return UpdateRestartActivity::Timeshift;
+        return UpdateRestartActivity::Idle;
+    }
 #endif
     void initialize() {
         engineClock.start();
@@ -1165,6 +1175,9 @@ public:
     QThread thread;
     EngineWorker *worker;
     bool stopped = false;
+#ifdef Q_OS_WIN
+    QSet<QThread *> exportPublications;
+#endif
     std::shared_ptr<std::atomic<bool>> framePending = std::make_shared<std::atomic<bool>>(false);
     Impl(MediaEngine *owner, QString path, QString cache) : directory(std::move(path)), worker(new EngineWorker(directory, std::move(cache))) {
         worker->moveToThread(&thread);
@@ -1197,6 +1210,21 @@ void MediaEngine::checkStartup(std::function<void(bool)> completion) {
         QMetaObject::invokeMethod(this, [completion, ready = worker.ready()] { completion(ready); },
                                   Qt::QueuedConnection);
     });
+}
+UpdateRestartActivity MediaEngine::updateRestartActivity() const {
+    if (!d->exportPublications.isEmpty()) return UpdateRestartActivity::Exporting;
+    UpdateRestartActivity activity = UpdateRestartActivity::Idle;
+    if (!d->stopped) {
+        // Hinter schon angeforderten Aktionen prüfen, bevor die App ihre Ereignisschleife verlässt.
+        QMetaObject::invokeMethod(d->worker, [&] { activity = d->worker->updateRestartActivity(); },
+                                  Qt::BlockingQueuedConnection);
+    }
+    return activity;
+}
+
+void MediaEngine::trackExportPublication(QThread *worker) {
+    d->exportPublications.insert(worker);
+    connect(worker, &QThread::finished, this, [this, worker] { d->exportPublications.remove(worker); });
 }
 #endif
 PlaybackSnapshot MediaEngine::snapshot() const { return d->snapshot; }

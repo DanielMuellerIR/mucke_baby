@@ -264,6 +264,9 @@ class SongExportDialog final : public QDialog {
             model->changed(i);
             nextSave();
         });
+#ifdef Q_OS_WIN
+        if (media) media->trackExportPublication(worker);
+#endif
         connect(worker, &QThread::finished, worker, &QObject::deleteLater);
         worker->start();
     }

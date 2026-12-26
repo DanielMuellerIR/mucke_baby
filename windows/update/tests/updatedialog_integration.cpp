@@ -67,17 +67,25 @@ private slots:
 
     void update() {
         QWidget window;
-        Mucke::checkForUpdates(&window);
+        bool restartAllowed = false;
+        int restartRequests = 0;
+        Mucke::checkForUpdates(&window, false, caseName == "valid" ? std::function<QString()>([&] {
+            ++restartRequests;
+            return restartAllowed ? QString{} : QStringLiteral("Wait for the export to finish.");
+        }) : std::function<QString()>{});
         auto *dialog = window.findChild<QDialog *>("updateDialog");
         QVERIFY(dialog);
         QVERIFY(dialog->isVisible());
         auto *install = dialog->findChild<QPushButton *>("installUpdate");
+        auto *restart = dialog->findChild<QPushButton *>("restartUpdate");
         auto *status = dialog->findChild<QLabel *>("updateStatus");
         auto *progress = dialog->findChild<QProgressBar *>();
         QVERIFY(install);
+        QVERIFY(restart);
         QVERIFY(status);
         QVERIFY(progress);
         QVERIFY(!install->isEnabled());
+        QVERIFY(restart->isHidden());
         if (caseName == "cleanup-finished-setup") {
             QVERIFY(fixtureRoot.exists("mucke-setup-started"));
             QTRY_VERIFY_WITH_TIMEOUT(progress->isHidden(), 10000);
@@ -116,6 +124,16 @@ private slots:
                     QVERIFY(prepared.open(QIODevice::ReadOnly));
                     QCOMPARE(readState(), prepared.readAll());
                     QVERIFY(status->text().contains("is prepared"));
+                    QVERIFY(install->isHidden());
+                    QVERIFY(restart->isVisible());
+                    QCOMPARE(restartRequests, 0);
+                    QTest::mouseClick(restart, Qt::LeftButton);
+                    QCOMPARE(restartRequests, 1);
+                    QCOMPARE(status->text(), QStringLiteral("Wait for the export to finish."));
+                    QVERIFY(restart->isEnabled());
+                    restartAllowed = true;
+                    QTest::mouseClick(restart, Qt::LeftButton);
+                    QCOMPARE(restartRequests, 2);
                     return;
                 }
                 QCOMPARE(caseName, QStringLiteral("tampered-package"));

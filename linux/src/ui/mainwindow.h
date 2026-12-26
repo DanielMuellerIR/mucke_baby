@@ -1,5 +1,6 @@
 #pragma once
 #include <QMainWindow>
+#include <functional>
 #include <memory>
 namespace Mucke {
 class LibraryStore;
@@ -14,6 +15,9 @@ public:
     void showVisualizer();
     void applyTheme(QString id);
     bool captureScreenshots(QString directory);
+#ifdef Q_OS_WIN
+    void setWindowsUpdateRestart(std::function<bool()> restart);
+#endif
 private:
     class Impl;
     std::unique_ptr<Impl> d;

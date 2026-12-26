@@ -289,7 +289,9 @@ class UpdateDialog final : public QDialog {
     QPlainTextEdit *notes;
     QProgressBar *progress;
     QPushButton *install;
+    QPushButton *restartNow;
     QPushButton *later;
+    std::function<QString()> restart;
     bool quiet;
 
     void tell(const QString &message) {
@@ -312,7 +314,47 @@ class UpdateDialog final : public QDialog {
                                "The update could not be prepared. The previous version remains available.");
     }
 
+    bool offerPreparedRestart(const InstalledLayout &installed) {
+        const auto version = WindowsInstall::directoryVersion(installed.state.pending);
+        if (quiet || !restart || !WindowsInstall::newerVersion(version, MUCKE_VERSION)) return false;
+        tell(germanOrEnglish("Version %1 ist vorbereitet.", "Version %1 is prepared.")
+                 .arg(QString::fromLatin1(version.data(), version.size())));
+        install->hide();
+        restartNow->show();
+        return true;
+    }
+
+    void restartPreparedUpdate() {
+        const auto installed = installedLayout();
+        if (!installed || !WindowsInstall::newerVersion(
+                WindowsInstall::directoryVersion(installed->state.pending), MUCKE_VERSION)) {
+            restartNow->setEnabled(false);
+            tell(germanOrEnglish("Kein Update zum Neustart vorbereitet. Suche erneut nach Updates.",
+                                 "No update is prepared for restart. Check for updates again."));
+            return;
+        }
+        const auto blocked = restart();
+        if (!blocked.isEmpty()) tell(blocked);
+    }
+
+    void feedError(const QString &message) {
+        const auto installed = installedLayout();
+        if (!installed || !offerPreparedRestart(*installed)) tell(message);
+    }
+
     void receiveFeed() {
+        install->setEnabled(false);
+        install->show();
+        restartNow->setEnabled(true);
+        restartNow->hide();
+        notes->hide();
+        progress->setRange(0, 0);
+        progress->show();
+        status->setText(germanOrEnglish("Updates werden gesucht …", "Checking for updates …"));
+        feedBody.close();
+        sigBody.close();
+        feedBytes.clear();
+        signature.clear();
         if (!config.enabled()) {
             tell(germanOrEnglish("Für diesen Build ist kein Windows-Updatekanal eingerichtet.",
                                  "This build has no configured Windows update channel."));
@@ -328,7 +370,7 @@ class UpdateDialog final : public QDialog {
         feedBody.open(QIODevice::WriteOnly);
         download.start(config.feed, hosts, maximumFeedBytes, 30000, feedBody, [this, hosts](bool ok) {
             if (!ok) {
-                tell(germanOrEnglish("Der Updatefeed ist nicht erreichbar.", "The update feed is unavailable."));
+                feedError(germanOrEnglish("Der Updatefeed ist nicht erreichbar.", "The update feed is unavailable."));
                 return;
             }
             auto url = config.feed;
@@ -337,12 +379,13 @@ class UpdateDialog final : public QDialog {
             download.start(url, hosts, signatureBytes, 30000, sigBody, [this](bool success) {
                 const auto result = success ? verifyFeed(feedBytes, signature, config) : std::nullopt;
                 if (!result) {
-                    tell(germanOrEnglish("Der Updatefeed konnte nicht verifiziert werden.",
-                                         "The update feed could not be verified."));
+                    feedError(germanOrEnglish("Der Updatefeed konnte nicht verifiziert werden.",
+                                              "The update feed could not be verified."));
                     return;
                 }
                 const auto installed = installedLayout();
                 if (!installed || !compatible(*result, *installed)) {
+                    if (installed && offerPreparedRestart(*installed)) return;
                     const auto prepared = installed && (!installed->state.pending.empty() || !installed->state.trial.empty());
                     tell(prepared
                          ? germanOrEnglish("Ein Update ist bereits vorbereitet. Öffne die App nach dem Beenden neu.",
@@ -413,6 +456,7 @@ class UpdateDialog final : public QDialog {
         finishInstallation(germanOrEnglish("Version %1 ist vorbereitet. Sie startet, wenn du die App beendest und neu öffnest.",
                                            "Version %1 is prepared. It starts when you quit and reopen the app.")
                                .arg(release.version));
+        offerPreparedRestart(*installed);
     }
 
     void verifyPackage() {
@@ -469,7 +513,8 @@ class UpdateDialog final : public QDialog {
     }
 
 public:
-    UpdateDialog(QWidget *parent, bool silent) : QDialog(parent), quiet(silent) {
+    UpdateDialog(QWidget *parent, bool silent, std::function<QString()> requestRestart)
+        : QDialog(parent), restart(std::move(requestRestart)), quiet(silent) {
         setAttribute(Qt::WA_DeleteOnClose);
         setObjectName("updateDialog");
         setWindowTitle(germanOrEnglish("Softwareupdate", "Software update"));
@@ -492,10 +537,14 @@ public:
         install = buttons->addButton(germanOrEnglish("Installieren", "Install"), QDialogButtonBox::ActionRole);
         install->setEnabled(false);
         install->setObjectName("installUpdate");
+        restartNow = buttons->addButton(germanOrEnglish("Jetzt neu starten", "Restart now"), QDialogButtonBox::ActionRole);
+        restartNow->setObjectName("restartUpdate");
+        restartNow->hide();
         later = buttons->addButton(germanOrEnglish("Später", "Later"), QDialogButtonBox::RejectRole);
         layout->addWidget(buttons);
         connect(later, &QPushButton::clicked, this, &QDialog::reject);
         connect(install, &QPushButton::clicked, this, [this] { installRelease(); });
+        connect(restartNow, &QPushButton::clicked, this, [this] { restartPreparedUpdate(); });
         connect(&setupPoll, &QTimer::timeout, this, [this] { checkSetupExit(); });
         QTimer::singleShot(0, this, [this] { receiveFeed(); });
     }
@@ -518,21 +567,27 @@ public:
         activateWindow();
     }
 
+    void refresh() {
+        if (progress->isHidden()) receiveFeed();
+    }
+
     void reject() override {
         if (!setupProcess) QDialog::reject();
     }
 };
 }
 
-void checkForUpdates(QWidget *parent, bool quiet) {
+void checkForUpdates(QWidget *parent, bool quiet, std::function<QString()> restart) {
     if (!parent || QStandardPaths::isTestModeEnabled()
         || QCoreApplication::arguments().contains(QStringLiteral("--screenshots"))
         || QCoreApplication::arguments().contains(QStringLiteral("--quit-after"))) return;
     if (auto *existing = parent->findChild<QDialog *>(QStringLiteral("updateDialog"))) {
-        if (!quiet) static_cast<UpdateDialog *>(existing)->present();
+        auto *dialog = static_cast<UpdateDialog *>(existing);
+        if (quiet) dialog->refresh();
+        else dialog->present();
         return;
     }
-    auto *dialog = new UpdateDialog(parent, quiet);
+    auto *dialog = new UpdateDialog(parent, quiet, std::move(restart));
     if (!quiet) dialog->present();
 }
 

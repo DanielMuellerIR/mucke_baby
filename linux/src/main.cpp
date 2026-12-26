@@ -101,6 +101,15 @@ void configureParser(QCommandLineParser &parser) {
 }
 }
 int main(int argc,char **argv) {
+#ifdef Q_OS_WIN
+    if (argc > 1 && std::strcmp(argv[1], windowsUpdateRestartArgument) == 0) {
+        QCoreApplication app(argc, argv);
+        std::vector<std::wstring> arguments;
+        const auto values = app.arguments().mid(2);
+        for (const auto &value : values) arguments.push_back(value.toStdWString());
+        return runWindowsUpdateRestart(arguments);
+    }
+#endif
     if (argc > 1 && argv[1][0] != '-') return runCLI(argc, argv);
     const bool version = argc == 2 && (std::strcmp(argv[1], "-v") == 0 || std::strcmp(argv[1], "--version") == 0);
     if (argc == 2 && (version || std::strcmp(argv[1], "-h") == 0 || std::strcmp(argv[1], "--help") == 0 ||
@@ -212,6 +221,17 @@ int main(int argc,char **argv) {
     std::unique_ptr<MainWindow> window;
     if(!hidden) window=std::make_unique<MainWindow>(&store,&catalog,&engine);
 #ifdef Q_OS_WIN
+    if (window) {
+        std::vector<std::wstring> restartArguments;
+        if (parser.isSet("data-dir")) restartArguments.push_back((QStringLiteral("--data-dir=") + dataDir).toStdWString());
+        if (parser.isSet("recordings-dir"))
+            restartArguments.push_back((QStringLiteral("--recordings-dir=") + recordingsDir).toStdWString());
+        if (parser.isSet("cache-dir")) restartArguments.push_back((QStringLiteral("--cache-dir=") + cacheDir).toStdWString());
+        if (parser.isSet("no-autoplay")) restartArguments.emplace_back(L"--no-autoplay");
+        window->setWindowsUpdateRestart([arguments = std::move(restartArguments)] {
+            return scheduleWindowsUpdateRestart(arguments);
+        });
+    }
     using MediaBridge = WindowsMediaBridge;
 #else
     SleepMonitor sleepMonitor(&engine, &app);
