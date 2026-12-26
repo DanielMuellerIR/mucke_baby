@@ -3,6 +3,7 @@
 
 #include <QCoreApplication>
 #include <QDataStream>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -111,8 +112,9 @@ int main(int argc, char **argv) {
     const std::unique_ptr<libvlc_instance_t, decltype(&libvlc_release)>
         vlc(libvlc_new(int(std::size(options)), options), libvlc_release);
     if (!vlc) return unavailable("initialize libVLC", libvlc_errmsg());
+    const auto nativePath = QDir::toNativeSeparators(path).toUtf8();
     const std::unique_ptr<libvlc_media_t, decltype(&libvlc_media_release)>
-        media(libvlc_media_new_path(vlc.get(), path.toUtf8().constData()), libvlc_media_release);
+        media(libvlc_media_new_path(vlc.get(), nativePath.constData()), libvlc_media_release);
     if (!media) return unavailable("create WAV media", libvlc_errmsg());
     const std::unique_ptr<libvlc_media_player_t, decltype(&libvlc_media_player_release)>
         player(libvlc_media_player_new_from_media(media.get()), libvlc_media_player_release);
