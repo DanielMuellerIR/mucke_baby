@@ -155,7 +155,11 @@ bool test(const std::wstring &root, const wchar_t *ffprobe, const wchar_t *ffmpe
                     && std::string_view(latestBytes, sizeof(latestBytes)) == "xyz",
                 "last complete generation and previous generation contain exact data");
 
-    const auto longPath = root + L"\\\\" + std::wstring(90, L'a') + L"\\\\" + std::wstring(90, L'b') + L"\\\\" + std::wstring(90, L'c');
+    auto longPath = root;
+    for (const wchar_t component : {L'a', L'b', L'c'}) {
+        longPath += L'/';
+        longPath.append(90, component);
+    }
     DWORD longError = ERROR_SUCCESS;
     auto longDirectory = Directory::open(longPath, true, &longError);
     if (!longDirectory)
