@@ -4,7 +4,7 @@
 
 ![Mucke, Baby!](icons/social-s123.png)
 
-Mucke, Baby! ist ein nativer Internetradio-Player für macOS und Linux mit sieben Themes, audio-reaktiven Visualizern, Titelverlauf und optionaler Stream-Aufnahme samt songweisem Export.
+Mucke, Baby! ist ein nativer Internetradio-Player für macOS, Linux und Windows mit sieben Themes, audio-reaktiven Visualizern, Titelverlauf und optionaler Stream-Aufnahme samt songweisem Export.
 
 Die Oberfläche ist auf Deutsch und Englisch verfügbar. Der iPhone-Ableger heißt [Baby, Mucke!](https://github.com/DanielMuellerIR/baby_mucke).
 
@@ -12,6 +12,14 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar. Der iPhone-Ableger hei�
 
 - **Linux x86-64:** [Version 1.10.19 herunterladen](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.19). Das TAR.GZ-Archiv enthält einen Installer für das eigene Benutzerkonto; Qt, libVLC 3 und FFmpeg kommen aus den Systempaketen. Die [Linux-Anleitung](docs/linux.md) beschreibt Prüfsumme, Abhängigkeiten und Installation mit `./install.sh`.
 - **macOS 14.2+, Apple Silicon:** [Signiertes und notarisiertes DMG, v1.10.19](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.19). Öffnen und *Mucke, Baby!* in den Programme-Ordner ziehen.
+
+## Windows 11 x64
+
+Der [Windows-Port](docs/windows.md) lässt sich aus dem Quellcode mit
+`./build-windows.ps1` bauen. Er umfasst die sieben Themes, Visualizer,
+Sender und Verlauf, Aufnahme und Export, Zeitversatz für geprüfte Formate,
+Mediensteuerung und eine Konsole. Ein signierter Updatekanal kann beim Build
+konfiguriert werden. Es gibt noch keinen öffentlichen Windows-Download.
 
 ## Linux
 

@@ -1,8 +1,8 @@
 # Fremdbestandteile und Lizenzen
 
-Stand: 2026-10-28. Der eigene Swift- und C++-Quellcode von Mucke, Baby! steht
+Stand: 2026-12-26. Der eigene Swift- und C++-Quellcode von Mucke, Baby! steht
 unter der [MIT-Lizenz](LICENSE). Für Fremdbestandteile gelten deren eigene
-Lizenztexte. Linux und macOS verwenden unterschiedliche Systembibliotheken.
+Lizenztexte. Je nach Betriebssystem kommen unterschiedliche Bibliotheken zum Einsatz.
 
 ## macOS: VLCKit / libVLC
 
@@ -43,15 +43,43 @@ Qt Test wird nur für Regressionstests verwendet und nicht in das ausgelieferte
 Programm eingebunden. Für eigene Distributionspakete gelten zusätzlich die
 Lizenz- und Quellcodepflichten der darin tatsächlich mitgelieferten Komponenten.
 
+## Windows 11 x64
+
+Das lokale Installationspaket enthält die folgenden Fremdkomponenten.
+[Bezugsadressen und SHA-256-Werte](windows/dependencies.json) sowie die
+[Laufzeitdateien](windows/packaging/runtime.ps1) sind im Build festgelegt.
+Die Lizenztexte liegen im Unterordner `licenses` jeder Version.
+
+- Qt 6.12.1 Core, Gui, Widgets, Network und Plugins werden als austauschbare
+  DLLs verwendet. [Qt Base](https://code.qt.io/cgit/qt/qtbase.git/?h=v6.12.1)
+  und [Übersetzungen](https://code.qt.io/cgit/qt/qttranslations.git/?h=v6.12.1)
+  stehen unter anderem unter der LGPL-3.0 zur Verfügung.
+- [libVLC 3.0.24](https://download.videolan.org/pub/videolan/vlc/3.0.24/)
+  und libvlccore bleiben dynamisch austauschbar. Das VideoLAN-Paket enthält
+  auch Plugins mit eigenen Lizenzbedingungen, darunter GPL-Komponenten.
+- FFmpeg und FFprobe laufen als separate Programme. Der verwendete
+  [Windows-LGPL-Build](https://github.com/FFmpeg-Builds/FFmpeg-Builds)
+  beruht auf [FFmpeg](https://github.com/FFmpeg/FFmpeg/commit/aa9f7a5289).
+- [libsodium 1.0.23](https://github.com/jedisct1/libsodium/tree/1.0.23-RELEASE)
+  wird für die Ed25519-Prüfung statisch eingebunden (ISC).
+  [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0)
+  wird als Header eingebunden (MIT).
+- Das Paket enthält die benötigten x64-Laufzeitdateien der Microsoft C++-
+  Werkzeuge sowie von Qt bereitgestellte DirectX-Komponenten. Vor einer
+  Weitergabe sind die zugehörigen Weiterverteilungsrechte und Hinweise
+  sowie die vollständigen korrespondierenden Quellen aller betroffenen
+  Komponenten einschließlich Plugins und Buildoptionen bereitzustellen.
+
 ## Schriften und Bilder
 
 macOS verwendet seine Systemschriften. Linux verwendet unter anderem DejaVu
 und die Desktop-Standardschrift. Diese Systemschriften werden nicht mitgeliefert.
-Für das Linux-Fanzine-Theme sind unveränderte Regular- und Bold-Dateien von
+Windows verwendet lokale Systemschriften.
+Für das Fanzine-Theme unter Linux und Windows sind unveränderte Regular- und Bold-Dateien von
 **Zilla Slab** eingebettet, Copyright 2017 The Mozilla Foundation, unter der
 **SIL Open Font License 1.1**. [Quelle, Commit und Prüfsummen](linux/resources/fonts/README.md)
 sowie der [vollständige Lizenztext](linux/resources/fonts/OFL.txt) liegen im Repo.
-Archiv und Benutzerinstallation enthalten zusätzlich `ZillaSlab-OFL.txt`.
+Das Linux-Archiv enthält zusätzlich `ZillaSlab-OFL.txt`, das Windows-Paket `licenses/OFL.txt`.
 
 App-Icon und Theme-Texturen wurden lokal mit mflux und Z-Image-Turbo erzeugt.
 Das [Modell Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo)
@@ -63,7 +91,7 @@ Fehlende Hintergrundtexturen können durch die Darstellung im Code ersetzt werde
 
 Die generische Startliste steht in `Resources/seed-stations.example.json`.
 Eine optionale persönliche lokale Startliste ist gitignored und wird nicht
-veröffentlicht. Der Linux-Bau bindet ausschließlich die generische Liste ein.
+veröffentlicht. Linux und Windows binden ausschließlich die generische Liste ein.
 Die Genre-Listen enthalten handkuratierte Streamadressen und Anzeigenamen.
 Streams und Musikinhalte bleiben Sache ihrer jeweiligen Rechteinhaber.
 
@@ -73,9 +101,9 @@ zur Laufzeit mit einem versionsbezogenen User-Agent. Die
 ein Katalogdatenbestand wird nicht mitgeliefert.
 
 Musiklinks öffnen Apple Music beziehungsweise Spotify. Songtextabfragen nutzen
-unter Linux nach einer ausdrücklichen Aktion lyrics.ovh. Die macOS-Erkennung
+unter Linux und Windows nach einer ausdrücklichen Aktion lyrics.ovh. Die macOS-Erkennung
 nutzt Apple ShazamKit. Es werden keine SDKs dieser Musik- oder Songtextdienste
-im Linux-Archiv mitgeliefert.
+unter Linux oder Windows mitgeliefert.
 
 Aufnahme ist standardmäßig aus. Die App erteilt keine Rechte an fremden Streams
 oder exportierter Musik.
@@ -84,4 +112,4 @@ oder exportierter Musik.
 
 Die Idee wurde vom Linux-Mint-Applet Radio++ angeregt. Es wurden weder Code noch
 Assets von Radio++ übernommen. macOS verwendet eine eigene SwiftUI-Oberfläche;
-Linux eine eigene C++-/Qt-Widgets-Oberfläche.
+Linux und Windows teilen sich eine eigene C++-/Qt-Widgets-Oberfläche.

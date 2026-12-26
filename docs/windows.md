@@ -1,0 +1,95 @@
+# Mucke, Baby! unter Windows 11 x64
+
+Der Windows-Port verwendet dieselben Qt-Widgets, Themes, Datenmodelle und
+Medienfunktionen wie die Linux-App. Die Windows-spezifischen Teile liegen in
+`windows/`. Die Produktversion stammt aus `Sources/Models.swift`.
+
+## Lokaler Build
+
+Vorausgesetzt werden Windows 11 x64, PowerShell 7.2 oder neuer, Visual Studio
+2022 Build Tools mit C++-Desktopwerkzeugen, Windows SDK, CMake ab 3.24 und
+Ninja. Inno Setup 6 wird nur für die Installationsdatei benötigt.
+In einer eigenen PowerShell-Sitzung im Projektordner ausführen.
+
+```powershell
+.\build-windows.ps1 -Iscc 'C:\Pfad\zu\ISCC.exe'
+```
+
+Ohne `-Iscc` entsteht ein eigenständig startbarer Programmordner. Der erste
+Lauf lädt die in [dependencies.json](../windows/dependencies.json) genannten
+Archive und Lizenztexte über HTTPS und prüft ihre SHA-256-Werte. Die
+nächsten Läufe verwenden denselben Cache. `-Offline` verbietet Nachladen.
+Bei einem Wechsel der Abhängigkeiten einen neuen Ordner mit `-Root` wählen.
+Standardmäßig liegen Prüfbinaries in `build/windows/build`, das Programm
+unter `build/windows/runtime-…` und das Setup unter `build/windows/setup`.
+Die separate SHA-256-Liste beschreibt den Inhalt des Programmordners.
+`-SkipTests` überspringt die CTest-Ziele.
+
+Das Setup installiert für das aktuelle Konto. Der Startmenüeintrag öffnet
+`%LOCALAPPDATA%\Programs\MuckeBaby\MuckeBabyLauncher.exe`. Direkt im
+Versionsordner liegen die GUI `MuckeBaby.exe` und die
+[Kommandozeile](cli.md) `mucke-baby.exe`. Die Konsole steuert die laufende
+App über eine lokale, auf die Windows-Anmeldung begrenzte Named Pipe.
+Das Setup verändert den Suchpfad nicht.
+
+## Benutzung und Speicherorte
+
+- Strg+K öffnet die Schnellauswahl. Strg+Alt+1 bis 5 starten belegte Sender.
+  Strg+Plus und Strg+Minus verändern die Schriftgröße, Strg+0 setzt sie zurück.
+  Alle sieben Themes teilen sich die Bedienung. Unter 780 logischen Pixeln
+  gibt der mittlere Visualizer den Platz für Sender und Verlauf frei.
+- Windows-Mediensteuerung, Infobereich und Sitzungssignale sind angebunden.
+  Für die Visualizer verwendet WASAPI nur die Tonausgabe des App-Prozessbaums.
+  Der Player benötigt dafür keinen Mikrofonzugriff.
+- Sender, Einstellungen und Verlauf liegen unter `%LOCALAPPDATA%\MuckeBaby`.
+  Der Austausch mit anderen Plattformen erfolgt über Bibliotheksexport und
+  -import. Die lokalen Arbeitsdateien sind plattformspezifisch.
+- Aufnahmen sind anfangs ausgeschaltet. Nach Zustimmung landen sie unter
+  `MuckeBaby\Aufnahmen` im persönlichen Musikordner. Bei weniger als 10 GiB
+  freiem Platz stoppt die Aufnahme. Nach 24 Stunden beginnt die nächste
+  Datei beim nächsten Titelwechsel. HLS bleibt ohne Mitschnitt.
+  Deinstallation lässt Nutzerdaten und Aufnahmen bestehen.
+- Daten, Aufnahmen und Exportziele benötigen lokale NTFS-Pfade. Umleitungen
+  und mehrfach verlinkte Dateien werden zum Schutz vor Verwechslungen
+  abgewiesen. FFprobe und FFmpeg laufen aus dem Programmpaket.
+- Der optionale Zeitversatz hält höchstens fünf Minuten bzw. 32 MiB Audiodaten
+  im Arbeitsspeicher. Geprüft sind MP3 mit konstanter Bitrate bei 16, 22,05,
+  24, 32, 44,1 und 48 kHz sowie AAC-LC bei 32, 44,1 und 48 kHz.
+  Andere Formate bleiben live. Die Freigabe setzt die beim Build geprüften
+  libVLC-Bibliotheken und Plugins voraus.
+- Apple-Kurzbefehle und die ShazamKit-Erkennung sind macOS-Funktionen.
+  Importierte Erkennungsergebnisse bleiben erhalten. Die Windows-App
+  verwendet dafür keinen zusätzlichen Onlinedienst.
+
+## Updates
+
+Für einen eigenen Windows-Kanal beim Build `-FeedUrl`, `-FeedPublicKey`
+und bei Bedarf `-DownloadHosts` angeben. Ohne Konfiguration bleibt der
+Kanal aus. Konfigurierte Builds prüfen beim Start, solange die Einstellung
+aktiv ist. Der manuelle Aufruf liegt im Hilfemenü. Der Dialog prüft die
+Ed25519-Signatur des Feeds, Produkt, Plattform, Version, Downloadziel, Größe
+und SHA-256. Erst nach Zustimmung lädt er das Setup. Die neue Version wird
+beim nächsten regulären Start aktiviert. Bei einem fehlgeschlagenen Start
+bleibt eine zuvor bestätigte Version verfügbar. Der Windows-Kanal ist vom
+macOS-Appcast unabhängig. Details zu [Setup und Feed](../windows/packaging/README.md)
+sowie [Lizenzen](../THIRD-PARTY.md).
+
+## Prüfungen
+
+Der Standardbuild führt CTest aus. Für die folgenden zusätzlichen Tests
+`$runtime` auf das ausgegebene Laufzeitverzeichnis setzen. Die Tests
+verwenden temporäre Profile. Der Audiotest spielt synthetische Töne.
+
+```powershell
+.\windows\integration\tests\app-cli.ps1 -AppExe "$runtime\MuckeBaby.exe" -CliExe "$runtime\mucke-baby.exe"
+python .\windows\integration\tests\radio_runtime.py --app "$runtime\MuckeBaby.exe" --ffmpeg "$runtime\ffmpeg.exe" --hls --timeshift
+.\windows\visual\capture.ps1 -Application "$runtime\MuckeBaby.exe" -Output C:\Pruefung\Bilder
+```
+
+Die [Audioprüfung](../windows/audio/tests/README.md), [Bild- und Bedienprüfung](../windows/visual/README.md)
+und der [lokale HTTPS-Test](../windows/update/tests/README.md) beschreiben die
+weiteren Voraussetzungen. `windows/tests/installed-app.ps1 -Setup <Datei>`
+prüft auf einem eigenen Testkonto ohne bestehende Installation den ersten
+Start mit reduziertem Suchpfad, geladene Bibliotheken, öffentliche Sender,
+Konsole und Deinstallation. Die Probe verändert vorübergehend Startmenü
+und Installationsregistrierung dieses Kontos.

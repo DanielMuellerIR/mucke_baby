@@ -1,5 +1,16 @@
 # Offene Produkt- und Laufzeitprüfungen
 
+- Windows 11 x64 auf einer frischen Installation ohne Entwicklungswerkzeuge
+  prüfen. Physische Medientasten in Fenster, Miniansicht und Infobereich,
+  Kopfhörerwechsel, realen Standby, längere Wiederverbindungen, Narrator
+  und Wechsel zwischen Monitoren mit verschiedener Skalierung abnehmen.
+  Den visuellen Vergleich aller Themes mit der aktuellen macOS-Version
+  abschließen. [Windows-Prüfungen](docs/windows.md)
+- Vor einer Windows-Veröffentlichung Endpoint und separaten Signaturschlüssel
+  festlegen, Schlüsselwechsel und tatsächliches Versionsupdate erproben,
+  Herausgebersignatur und Lizenz-/Quellpakete prüfen. Ein direkter Neustart
+  aus dem Updatedialog ist noch offen. [Windows-Updates](windows/packaging/README.md)
+
 - Codecabhängige Aufnahme, M4A-Export, Zeitversatz und Musikerkennung auf
   macOS 14.2 prüfen. Die vorhandenen kontrollierten Codec- und GUI-Fixtures
   liefen auf neueren macOS-Versionen.

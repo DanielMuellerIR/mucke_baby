@@ -3,6 +3,16 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- Windows 11 x64 erhält einen Qt-/libVLC-Player mit sieben Themes,
+  prozessbezogener Audioanalyse, Sendern, Verlauf, Aufnahme, M4A-Export,
+  geprüftem Zeitversatz, Mediensteuerung und Kommandozeile.
+- Das Windows-Setup installiert pro Benutzer. Ein konfigurierbarer,
+  signierter Updatekanal bereitet neue Versionen beim laufenden Betrieb vor.
+- Linux und Windows teilen die Qt-Oberfläche, einschließlich Schnellauswahl,
+  Tests für schmale Fenster und isolierter Screenshot-Profile.
+
 ## 1.10.23 — 2026-12-08
 
 - Linux übernimmt den Aufnahmewunsch nach einer geplanten Wiederverbindung.
