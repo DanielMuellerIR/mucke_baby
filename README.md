@@ -27,11 +27,13 @@ The native Qt 6 application has been tested on Linux Mint 22 and CachyOS on x86-
 
 Updates can be checked and installed from **Help → Check for updates**; optional startup checks are available in Settings. Qt, libVLC 3 and FFmpeg come from system packages. ShazamKit identification, Apple Shortcuts and Sparkle updates are specific to macOS. Build from source with `./build.sh` and `./install.sh`; installation, data paths, codec limits and tests are covered in the [Linux guide](docs/linux.md).
 
-Black MIDI is the default Linux theme. Below 780 pixels in window width, the center visualizer disappears. Its analysis pauses when no other visualizer window is visible; radio playback continues.
+Below 780 pixels in window width, the center visualizer disappears. Its analysis pauses when no other visualizer window is visible; radio playback continues.
 
 ![Linux application with example station and history data](assets/screenshots/linux-black-midi.png)
 
 ## Screenshots
+
+Black MIDI is the default on all three platforms. The app keeps your saved theme selection.
 
 The following screenshots show the macOS application. The Linux screenshot above shows its native Qt interface with the same seven themes.
 

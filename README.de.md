@@ -27,11 +27,13 @@ Die native Qt-6-Anwendung ist unter Linux Mint 22 und CachyOS auf x86-64 geprüf
 
 Unter **Hilfe → Nach Updates suchen** lassen sich Updates prüfen und installieren; die automatische Suche beim Start ist in den Einstellungen zuschaltbar. Qt, libVLC 3 und FFmpeg kommen aus den Systempaketen. ShazamKit-Erkennung, Apple-Kurzbefehle und Sparkle-Updates bleiben macOS-spezifisch. Aus dem Quellcode bauen und installieren: `./build.sh` und `./install.sh`. Einrichtung, Datenpfade, Codecgrenzen und Tests stehen in der [Linux-Anleitung](docs/linux.md).
 
-Black MIDI ist das Linux-Standardtheme. Unter 780 Pixeln Fensterbreite verschwindet der mittlere Visualizer. Ist kein weiteres Visualizer-Fenster sichtbar, pausiert seine Analyse; die Radiowiedergabe läuft weiter.
+Unter 780 Pixeln Fensterbreite verschwindet der mittlere Visualizer. Ist kein weiteres Visualizer-Fenster sichtbar, pausiert seine Analyse; die Radiowiedergabe läuft weiter.
 
 ![Linux-App mit Beispieldaten für Sender und Verlauf](assets/screenshots/linux-black-midi.png)
 
 ## Screenshots
+
+Auf allen drei Plattformen ist Black MIDI voreingestellt. Eine gespeicherte Theme-Auswahl bleibt erhalten.
 
 Die folgenden Bilder zeigen die macOS-App. Das Linux-Bild oben zeigt die native Qt-Oberfläche mit denselben sieben Themes.
 

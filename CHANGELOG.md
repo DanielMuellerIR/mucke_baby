@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+- Black MIDI ist unter macOS, Linux und Windows voreingestellt. Gespeicherte
+  Themes bleiben erhalten.
+- Unter Windows passen sich die Titelleisten beim Theme-Wechsel an.
+  Windows-Kontrastdesigns behalten ihre eigenen Titelleistenfarben.
 - Windows 11 x64 erhält einen Qt-/libVLC-Player mit sieben Themes,
   prozessbezogener Audioanalyse, Sendern, Verlauf, Aufnahme, M4A-Export,
   geprüftem Zeitversatz, Mediensteuerung und Kommandozeile.
