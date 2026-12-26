@@ -50,7 +50,11 @@ QJsonObject validateSettings(QJsonObject patch) {
 } // namespace
 
 QJsonObject defaults() {
-    return {{"recordingEnabled", false},
+    return {
+#ifdef MUCKE_WINDOWS_UPDATES
+            {"updateChecks", true},
+#endif
+            {"recordingEnabled", false},
             {"timeshiftEnabled", false},
             {"language", "system"},
             {"quickSlots", QJsonArray{QJsonValue::Null, QJsonValue::Null, QJsonValue::Null,
