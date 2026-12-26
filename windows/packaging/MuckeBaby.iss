@@ -44,16 +44,22 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "german"; MessagesFile: "compiler:Languages\German.isl"
 
 [CustomMessages]
-english.ExistingVersion=This version already has an application folder. Install a newer version or uninstall this installation first.
-german.ExistingVersion=Für diese Version gibt es bereits einen Programmordner. Installiere eine neuere Version oder entferne zuerst diese Installation.
+english.ExistingVersion=This version already runs, is prepared, or is older than the installed version.
+german.ExistingVersion=Diese Version läuft bereits, ist vorbereitet oder älter als die installierte Version.
+english.VersionDirectoryFailed=Setup could not create a new folder for this version.
+german.VersionDirectoryFailed=Setup konnte keinen neuen Ordner für diese Version anlegen.
 english.StageFailed=The new version could not be prepared for the next start.
 german.StageFailed=Die neue Version konnte nicht für den nächsten Start vorbereitet werden.
 english.CloseBeforeUninstall=Quit Mucke, Baby! before uninstalling.
 german.CloseBeforeUninstall=Beende Mucke, Baby! vor der Deinstallation.
 
+[Dirs]
+Name: "{code:PackageDirectory}"; Flags: uninsalwaysuninstall
+
 [Files]
+Source: "{#LauncherExe}"; DestName: "MuckeStageCheck.exe"; Flags: dontcopy noencryption
 Source: "{#LauncherExe}"; DestDir: "{app}"; DestName: "MuckeBabyLauncher.exe"; Flags: onlyifdoesntexist
-Source: "{#RuntimeDir}\*"; DestDir: "{app}\versions\{#BuildVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#RuntimeDir}\*"; DestDir: "{code:PackageDirectory}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#DisplayName}"; Filename: "{app}\MuckeBabyLauncher.exe"; WorkingDir: "{app}"
@@ -69,6 +75,7 @@ Type: dirifempty; Name: "{app}"
 [Code]
 var
   StageFailed: Boolean;
+  PackageFolder: String;
   UninstallLease: THandle;
 
 function OpenLaunchLease(FileName: String; DesiredAccess, ShareMode: LongWord;
@@ -78,12 +85,62 @@ function OpenLaunchLease(FileName: String; DesiredAccess, ShareMode: LongWord;
 function CloseLaunchLease(Handle: THandle): LongInt;
   external 'CloseHandle@kernel32.dll stdcall uninstallonly';
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function PathAttributes(FileName: String): LongWord;
+  external 'GetFileAttributesW@kernel32.dll stdcall setuponly';
+function CreatePackageFolder(FileName: String; SecurityAttributes: THandle): LongInt;
+  external 'CreateDirectoryW@kernel32.dll stdcall setuponly';
+
+function PackageDirectory(Param: String): String;
 begin
+  if PackageFolder = '' then
+    Result := ExpandConstant('{app}\versions\{#BuildVersion}')
+  else
+    Result := ExpandConstant('{app}\versions\') + PackageFolder;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode, Attempt: Integer;
+  Versions, Candidate: String;
+  Attributes: LongWord;
+begin
+  Result := CustomMessage('ExistingVersion');
+  if not FileExists(ExpandConstant('{tmp}\MuckeStageCheck.exe')) then
+    ExtractTemporaryFile('MuckeStageCheck.exe');
+  if not Exec(ExpandConstant('{tmp}\MuckeStageCheck.exe'),
+    '--can-stage {#BuildVersion} "' + ExpandConstant('{app}') + '"',
+    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Exit;
+  if ResultCode <> 0 then
+    Exit;
   Result := '';
-  { Dieselbe Binärversion kann gesperrt, vorbereitet oder aktiv sein. }
-  if DirExists(ExpandConstant('{app}\versions\{#BuildVersion}')) then
-    Result := CustomMessage('ExistingVersion');
+  if PackageFolder <> '' then
+    Exit;
+
+  Result := CustomMessage('VersionDirectoryFailed');
+  Versions := ExpandConstant('{app}\versions');
+  if not ForceDirectories(Versions) then
+    Exit;
+  Attributes := PathAttributes(Versions);
+  if (Attributes = $FFFFFFFF) or ((Attributes and $00000400) <> 0) then
+    Exit;
+
+  { Dateireste eines Abbruchs bleiben unberührt. Jeder Versuch besitzt einen
+    frisch angelegten Ordner, bevor Inno die erste Paketdatei installiert. }
+  for Attempt := 0 to 9999 do
+  begin
+    Candidate := '{#BuildVersion}';
+    if Attempt <> 0 then
+      Candidate := Candidate + '-retry-' + IntToStr(Attempt);
+    if CreatePackageFolder(Versions + '\' + Candidate, 0) <> 0 then
+    begin
+      PackageFolder := Candidate;
+      Result := '';
+      Exit;
+    end;
+    if PathAttributes(Versions + '\' + Candidate) = $FFFFFFFF then
+      Exit;
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -92,8 +149,9 @@ var
 begin
   if CurStep <> ssPostInstall then
     Exit;
-  StageFailed := not Exec(ExpandConstant('{app}\MuckeBabyLauncher.exe'),
-    '--stage {#BuildVersion}', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  StageFailed := not Exec(ExpandConstant('{tmp}\MuckeStageCheck.exe'),
+    '--stage ' + PackageFolder + ' "' + ExpandConstant('{app}') + '"',
+    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
   if not StageFailed then
     StageFailed := ResultCode <> 0;
   if StageFailed then
@@ -105,6 +163,12 @@ begin
   Result := 0;
   if StageFailed then
     Result := 23;
+end;
+
+procedure DeinitializeSetup;
+begin
+  if PackageFolder <> '' then
+    RemoveDir(PackageDirectory(''));
 end;
 
 function InitializeUninstall: Boolean;

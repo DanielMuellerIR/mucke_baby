@@ -14,8 +14,8 @@
 #include <QSslConfiguration>
 #include <QSslSocket>
 #include <QStandardPaths>
+#include <QRegularExpression>
 #include <QTest>
-#include <QUuid>
 
 class UpdateDialogIntegration final : public QObject {
     Q_OBJECT
@@ -41,8 +41,9 @@ private slots:
 
         QLocale::setDefault(QLocale(QLocale::English));
         QCoreApplication::setOrganizationName({});
-        QCoreApplication::setApplicationName("MuckeBaby-update-fixture-"
-                                              + QUuid::createUuid().toString(QUuid::Id128));
+        const auto id = qEnvironmentVariable("MUCKE_FIXTURE_UPDATE_ID");
+        QVERIFY(QRegularExpression(QStringLiteral("^[a-f0-9]{32}$")).match(id).hasMatch());
+        QCoreApplication::setApplicationName(QStringLiteral("MuckeBaby-update-fixture-") + id);
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::NoProxy));
         QVERIFY2(QSslSocket::setActiveBackend("schannel"), "Qt Schannel is required");
         QVERIFY(QSslSocket::supportsSsl());
@@ -56,7 +57,12 @@ private slots:
         const QDir applicationCacheRoot = QFileInfo(cache).dir();
         // Der Test räumt ausschließlich das für diesen Prozess generierte Verzeichnis auf.
         QCOMPARE(applicationCacheRoot.dirName(), QCoreApplication::applicationName());
-        QVERIFY(!QFileInfo::exists(applicationCacheRoot.absolutePath()));
+        if (caseName == "cleanup-finished-setup") {
+            QVERIFY(applicationCacheRoot.exists());
+            QVERIFY(!QDir(cache).entryList({"update-*"}, QDir::Dirs).isEmpty());
+        } else {
+            QVERIFY(!applicationCacheRoot.exists());
+        }
     }
 
     void update() {
@@ -72,6 +78,13 @@ private slots:
         QVERIFY(status);
         QVERIFY(progress);
         QVERIFY(!install->isEnabled());
+        if (caseName == "cleanup-finished-setup") {
+            QVERIFY(fixtureRoot.exists("mucke-setup-started"));
+            QTRY_VERIFY_WITH_TIMEOUT(progress->isHidden(), 10000);
+            QCOMPARE(status->text(), QStringLiteral("An update is already prepared. Quit and reopen the app."));
+            QVERIFY(QDir(cache).entryList({"update-*"}, QDir::Dirs).isEmpty());
+            return;
+        }
         QVERIFY(!fixtureRoot.exists("mucke-setup-started"));
 
         if (caseName == "wrong-ca" || caseName == "bad-signature") {
@@ -89,6 +102,13 @@ private slots:
                 dialog->reject();
             } else {
                 QTest::mouseClick(install, Qt::LeftButton);
+                if (caseName == "quit-during-setup") {
+                    QTRY_VERIFY_WITH_TIMEOUT(fixtureRoot.exists("mucke-setup-armed"), 15000);
+                    QVERIFY(!fixtureRoot.exists("mucke-setup-started"));
+                    QCOMPARE(readState(), originalState);
+                    // Der lokale Parent und der Dialog werden zerstört, das Hilfsprogramm wartet weiter.
+                    return;
+                }
                 QTRY_VERIFY_WITH_TIMEOUT(progress->isHidden(), 15000);
                 if (caseName == "valid") {
                     QVERIFY2(fixtureRoot.exists("mucke-setup-started"), qPrintable(status->text()));
@@ -108,6 +128,7 @@ private slots:
     }
 
     void cleanupTestCase() {
+        if (caseName == "quit-during-setup") return;
         const QDir applicationCacheRoot = QFileInfo(cache).dir();
         if (applicationCacheRoot.dirName() == QCoreApplication::applicationName() && applicationCacheRoot.exists())
             QVERIFY(QDir(applicationCacheRoot).removeRecursively());

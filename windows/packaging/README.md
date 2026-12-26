@@ -24,10 +24,12 @@ Der Build übernimmt die Produktversion aus `Sources/Models.swift`. Das Setup
 hat einen eigenen Windows-Entfernungseintrag. Die Deinstallation löscht die
 durch Setup installierten Dateien und den Installationszustand. Dazu
 muss die App regulär beendet sein. Bibliothek, Verlauf, Aufnahmen
-und fremde Dateien bleiben erhalten. Ein bereits angelegter Versionsordner
-wird zum Schutz aktiver und vorbereiteter Installationen weder ersetzt noch
-gelöscht. Der stabile Starter bleibt über Updates erhalten. Änderungen an
-ihm benötigen eine eigene Migration.
+und fremde Dateien bleiben erhalten. Wiederholt das Setup einen abgebrochenen
+Versuch, installiert es in einem frischen Ordner `versions\<Version>-retry-<n>`.
+Vorhandene Ordner bleiben bei der Installation unangetastet. Der Starter
+öffnet den im Zustand registrierten Ordner. Ein vorbereiteter, laufender
+oder älterer Stand kann nicht erneut installiert werden. Änderungen am
+stabilen Starter benötigen eine eigene Migration.
 
 Das Setup schaltet B erst nach vollständiger Installation für den nächsten
 Start frei. Dann hält der Starter eine unter Windows vererbte Dateisperre,
@@ -74,7 +76,9 @@ Erstdownload. Einen späteren Schlüsselwechsel über eine mit dem früheren
 Schlüssel abgesicherte Übergangsversion vorbereiten.
 
 Der Dialog bietet die Installation zum nächsten regulären Appstart an.
-Ein direkter Neustart aus dem Dialog setzt eine gemeinsame Sperrabfrage für
+Beim Beenden der App darf ein gestartetes Setup fertig arbeiten. Ein späterer
+Updatecheck entfernt den zurückgelassenen Download, sobald der Setup-Prozess
+beendet ist. Ein direkter Neustart aus dem Dialog setzt eine gemeinsame Sperrabfrage für
 laufende Aufnahmen, Exporte und ungespeicherte Eingaben voraus.
 
 ## Prüfen
@@ -91,8 +95,10 @@ powershell -NoProfile -File windows/packaging/tests/probe.ps1 `
 ```
 
 Die Probe verwendet eine eigene Produktkennung und temporäre Daten.
-Sie prüft die Installation von A, Vorbereitung von B während einer
-simulierten Aufnahme mit gesperrter DLL, Zweitstart, Wechsel nach B,
-Rückfall nach fehlerhaftem C und Deinstallation. Für die Abnahme zusätzlich
+Sie prüft die Installation von A, einen fehlgeschlagenen und erfolgreichen
+Versuch mit B während einer simulierten Aufnahme mit gesperrter DLL,
+Zweitstart, Wechsel nach B, Rückfall nach fehlerhaftem C und Deinstallation.
+Sie prüft auch den Schutz aktiver und vorbereiteter Versionen, Downgrades
+und fremde Dateien in einem unvollständigen Versionsordner. Für die Abnahme zusätzlich
 den Dialog mit einem separat signierten HTTPS-Testfeed, einem echten
 App-Profil mit Testsender und den finalen Setup-Build auf Windows prüfen.

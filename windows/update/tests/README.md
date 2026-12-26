@@ -36,3 +36,7 @@ falsche Signatur und eine fehlende vertrauenswürdige CA verhindern bereits
 das Angebot. Ein Installationspaket gleicher Länge mit verändertem SHA-256
 wird heruntergeladen und verworfen. Die Probe wertet den Dialogstatus,
 den Installationszustand, die Markerdatei und die HTTP-Aufrufe aus.
+
+Der Test startet auch Setup, beendet den Qt-Prozess und lässt erst danach
+das Markerprogramm fortfahren. Ein zweiter Appstart muss dessen
+Installationszustand erkennen und den zurückgelassenen Download entfernen.

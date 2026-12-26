@@ -55,9 +55,9 @@ function Build-Probe([int]$Number) {
     return (Join-Path $root "$id-$version-windows-x64.exe")
 }
 
-function Install-Probe([string]$Installer) {
+function Install-Probe([string]$Installer, [int]$ExpectedCode = 0) {
     $result = Start-Process -FilePath $Installer -ArgumentList ($flags + ('/DIR="' + $install + '"')) -PassThru -Wait
-    Require ($result.ExitCode -eq 0) "Installation exit $($result.ExitCode)."
+    Require ($result.ExitCode -eq $ExpectedCode) "Installation exit $($result.ExitCode), expected $ExpectedCode."
 }
 
 function Installed-State() {
@@ -74,9 +74,19 @@ try {
     $recordingStarted = { (Test-Path -LiteralPath $recording) -and (Installed-State)[1] -eq '1.0.1' }
     Wait-Until $recordingStarted 'A wurde nicht bestätigt oder zeichnet nicht auf.'
     $before = (Get-Item -LiteralPath $recording).Length
+    $stageLock = [System.IO.File]::Open((Join-Path $install 'mucke-install.lock'), 'Open', 'ReadWrite', 'None')
+    try {
+        Install-Probe $installerB 23
+    } finally { $stageLock.Dispose() }
+    $failedPackage = Join-Path $install 'versions\1.0.2\MuckeBaby.exe'
+    Require (Test-Path -LiteralPath $failedPackage) 'Der präparierte Stage-Fehler hinterließ kein B-Paket.'
+    $failedHash = (Get-FileHash -LiteralPath $failedPackage).Hash
+    Require ((Installed-State)[1] -eq '1.0.1' -and !(Installed-State)[2]) 'Fehlgeschlagenes B wurde vorbereitet.'
     Install-Probe $installerB
+    Install-Probe $installerB 7
+    Require ((Get-FileHash -LiteralPath $failedPackage).Hash -eq $failedHash) 'Der Neuversuch hat das erste B-Paket überschrieben.'
     Wait-Until { (Get-Item -LiteralPath $recording).Length -gt $before } 'Aufnahme A wurde unterbrochen.'
-    $pendingB = !$a.HasExited -and (Installed-State)[1] -eq '1.0.1' -and (Installed-State)[2] -eq '1.0.2'
+    $pendingB = !$a.HasExited -and (Installed-State)[1] -eq '1.0.1' -and (Installed-State)[2] -eq '1.0.2-retry-1'
     Require $pendingB 'B ist noch nicht für die nächste Sitzung vorbereitet.'
     Start-Process -FilePath $installedLauncher -Wait
     Wait-Until { Test-Path -LiteralPath (Join-Path $data '1-raised') } 'Zweitstart erreichte A nicht.'
@@ -88,11 +98,19 @@ try {
     Require ($a.WaitForExit(15000)) 'A beendet sich nicht.'
     $original = (Get-FileHash -LiteralPath $recording).Hash
     $b = Start-Process -FilePath $installedLauncher -Wait -PassThru
-    Require ($b.ExitCode -eq 0 -and (Installed-State)[1] -eq '1.0.2') 'B wurde nicht aktiviert.'
+    Require ($b.ExitCode -eq 0 -and (Installed-State)[1] -eq '1.0.2-retry-1') 'B wurde nicht aktiviert.'
+    Install-Probe $installerA 7
+    Install-Probe $installerB 7
 
+    $partial = Join-Path $install 'versions\1.0.3'
+    New-Item -ItemType Directory -Path $partial | Out-Null
+    $unknown = Join-Path $partial 'MuckeBaby.exe'
+    Set-Content -LiteralPath $unknown -Value 'unowned fixture'
     Install-Probe $installerC
+    Require ((Installed-State)[2] -eq '1.0.3-retry-1') 'Der abgebrochene Versuch blockierte C.'
+    Require ((Get-Content -LiteralPath $unknown) -eq 'unowned fixture') 'Fremder Paketpfad wurde überschrieben.'
     $fallback = Start-Process -FilePath $installedLauncher -Wait -PassThru
-    Require ($fallback.ExitCode -eq 0 -and (Installed-State)[1] -eq '1.0.2') 'Rückfall auf B ist fehlgeschlagen.'
+    Require ($fallback.ExitCode -eq 0 -and (Installed-State)[1] -eq '1.0.2-retry-1') 'Rückfall auf B ist fehlgeschlagen.'
     Require ((Get-Item -LiteralPath (Join-Path $data '3-started')).Length -eq 1) 'C wurde nicht einmalig versucht.'
     Require ((Get-Item -LiteralPath (Join-Path $data '2-started')).Length -eq 2) 'B wurde nach C nicht neu gestartet.'
     Require ((Get-FileHash -LiteralPath $recording).Hash -eq $original) 'Update oder Rückfall hat die Aufnahme verändert.'
@@ -102,9 +120,11 @@ try {
     $result = Start-Process -FilePath $uninstaller -ArgumentList $flags -Wait -PassThru
     Require ($result.ExitCode -eq 0) 'Deinstallation fehlgeschlagen.'
     Require (!(Test-Path -LiteralPath $installedLauncher)) 'Starter blieb nach der Deinstallation zurück.'
-    $preserved = (Test-Path -LiteralPath $foreign) -and (Get-FileHash -LiteralPath $recording).Hash -eq $original
+    $preserved = (Test-Path -LiteralPath $foreign) -and (Get-Content -LiteralPath $unknown) -eq 'unowned fixture'
+    $preserved = $preserved -and (Get-FileHash -LiteralPath $recording).Hash -eq $original
+    Require (!(Test-Path -LiteralPath (Join-Path $install 'versions\1.0.2-retry-1'))) 'Das deinstallierte B blieb zurück.'
     Require $preserved 'Deinstallation hat fremde Dateien oder Aufnahmen verändert.'
-    Write-Output 'A/B-Paketwechsel, laufende Aufnahme, Zweitstart, Rückfall und Deinstallation erfolgreich.'
+    Write-Output 'A/B-Paketwechsel, laufende Aufnahme, Wiederholung, Zweitstart, Rückfall und Deinstallation erfolgreich.'
 } finally {
     if ($a -and !$a.HasExited) {
         New-Item -ItemType File -Path (Join-Path $data 'stop-recording') -Force | Out-Null

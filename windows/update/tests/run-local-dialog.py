@@ -2,6 +2,8 @@
 """Windows-Updatedialog mit lokalem TLS, kurzlebigen Schlüsseln und einem Markerprogramm prüfen."""
 
 import argparse
+import ctypes
+from ctypes import wintypes
 import hashlib
 import http.server
 import json
@@ -13,6 +15,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import uuid
 from pathlib import Path
 
 
@@ -142,16 +145,37 @@ def handler_factory(resources, calls):
 
 def isolate_dialog(directory, executable, current_version, next_version):
     install = directory / "Mucke Update Fixture"
-    version_dir = install / "versions" / current_version
+    active = current_version + "-retry-1"
+    prepared = next_version + "-retry-1"
+    version_dir = install / "versions" / active
     version_dir.mkdir(parents=True)
     (install / "MuckeBabyLauncher.exe").touch()
-    (install / "mucke-install.state").write_bytes(f"mucke-install-v1\n{current_version}\n\n\n".encode("ascii"))
+    (install / "mucke-install.state").write_bytes(f"mucke-install-v1\n{active}\n\n\n".encode("ascii"))
     (install / "mucke-update-fixture").write_bytes(
-        f"mucke-install-v1\n{current_version}\n{next_version}\n\n".encode("ascii")
+        f"mucke-install-v1\n{active}\n{prepared}\n\n".encode("ascii")
     )
     fixture = version_dir / executable.name
     shutil.copyfile(executable, fixture)
     return fixture, install
+
+
+def wait_for_marker_process(install):
+    pid = int((install / "mucke-setup-armed").read_text(encoding="ascii"))
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        (install / "mucke-continue-setup").touch()
+        if kernel.WaitForSingleObject(handle, 8000) != 0:
+            raise AssertionError("Installer beendete sich nach App-Ende nicht.")
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def main():
@@ -186,6 +210,7 @@ def main():
         "tampered-package": [FEED, SIGNATURE, PACKAGE, DOWNLOAD],
         "bad-signature": [FEED, SIGNATURE],
         "wrong-ca": [],
+        "quit-during-setup": [FEED, SIGNATURE, PACKAGE, DOWNLOAD],
     }
     with tempfile.TemporaryDirectory(prefix="mucke-dialog-") as workdir:
         work = Path(workdir)
@@ -210,10 +235,22 @@ def main():
                     fixture, install = isolate_dialog(work / case, executable, current_version, next_version)
                     environment["MUCKE_FIXTURE_UPDATE_CASE"] = case
                     environment["MUCKE_FIXTURE_UPDATE_ROOT"] = str(install)
+                    environment["MUCKE_FIXTURE_UPDATE_ID"] = uuid.uuid4().hex
                     print(f"Windows update dialog: {case}", flush=True)
+                    if case == "quit-during-setup":
+                        (install / "mucke-setup-gated").touch()
                     subprocess.run([fixture], cwd=install, env=environment, check=True, timeout=40)
                     if calls != expected:
                         raise AssertionError(f"{case}: HTTP-Aufrufe {calls!r}, erwartet {expected!r}")
+                    if case == "quit-during-setup":
+                        wait_for_marker_process(install)
+                        if not (install / "mucke-setup-started").exists():
+                            raise AssertionError("Installer lief nach App-Ende nicht weiter.")
+                        calls.clear()
+                        environment["MUCKE_FIXTURE_UPDATE_CASE"] = "cleanup-finished-setup"
+                        subprocess.run([fixture], cwd=install, env=environment, check=True, timeout=40)
+                        if calls != [FEED, SIGNATURE]:
+                            raise AssertionError(f"Unerwartete HTTP-Aufrufe nach App-Neustart: {calls!r}")
             finally:
                 server.shutdown()
                 server_thread.join()

@@ -57,5 +57,21 @@ int main() {
     REQUIRE(!decodeState("mucke-install-v1\n1.2.9\n1.2.6\n\n"));
     REQUIRE(!decodeState("mucke-install-v1\n1.2.1\n1.2.6\n1.2.9\n"));
     REQUIRE(!decodeState("mucke-install-v1\n1.2.1\n\n\ntrailing"));
+    REQUIRE(directoryVersion("1.11.0-retry-9999") == "1.11.0");
+    REQUIRE(directoryVersion("1.11.0-retry-0001").empty());
+    REQUIRE(directoryVersion("1.11.0-retry-10000").empty());
+    REQUIRE(directoryVersion("1.11.0-retry-1/..").empty());
+    REQUIRE(directoryVersion("1.11.0-retry-1-retry-2").empty());
+    REQUIRE(stage(state, "1.11.1-retry-1"));
+    REQUIRE(!stage(state, "1.11.1-retry-2"));
+    state = reopen(state);
+    REQUIRE(beginTrial(state) == "1.11.1-retry-1");
+    REQUIRE(!stage(state, "1.11.1-retry-2"));
+    REQUIRE(!finishTrial(state, "1.11.1", true));
+    REQUIRE(finishTrial(state, "1.11.1-retry-1", true));
+    state = reopen(state);
+    REQUIRE(state.active == "1.11.1-retry-1");
+    REQUIRE(!stage(state, "1.11.1") && !stage(state, "1.11.0-retry-9999"));
+    REQUIRE(!decodeState("mucke-install-v1\n1.2.3-retry-1\n1.2.3-retry-2\n\n"));
     std::cout << "A/B preparation, adoption and rollback verified\n";
 }

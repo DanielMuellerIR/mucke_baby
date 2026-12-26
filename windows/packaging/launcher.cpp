@@ -6,6 +6,7 @@
 #include <shellapi.h>
 
 #include "installstate.h"
+#include "processargs.h"
 
 #include <filesystem>
 #include <string>
@@ -46,7 +47,7 @@ fs::path executable(const fs::path &root, const std::string &version) {
 }
 
 bool haveExecutable(const fs::path &root, const std::string &version) {
-    if (!validVersion(version)) return false;
+    if (directoryVersion(version).empty()) return false;
     const auto attributes = GetFileAttributesW(executable(root, version).c_str());
     return attributes != INVALID_FILE_ATTRIBUTES
         && (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0;
@@ -68,7 +69,8 @@ std::optional<InstallState> readState(const fs::path &root) {
     const Handle file(CreateFileW((root / stateName).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
                                   nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     if (!file) {
-        if (GetLastError() == ERROR_FILE_NOT_FOUND) return InstallState{};
+        const auto error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return InstallState{};
         return std::nullopt;
     }
     char bytes[128];
@@ -97,24 +99,6 @@ bool stageVersion(const fs::path &root, const std::string &version) {
     if (!lock || !haveExecutable(root, version)) return false;
     auto state = readState(root);
     return state && stage(*state, version) && writeState(root, *state);
-}
-
-std::wstring quoteArgument(std::wstring_view argument) {
-    // CreateProcess übernimmt einen String, MSVC zerlegt ihn nach den Backslash-Regeln.
-    std::wstring quoted = L"\"";
-    size_t backslashes = 0;
-    for (const wchar_t character : argument) {
-        if (character == L'\\') {
-            ++backslashes;
-            continue;
-        }
-        quoted.append(character == L'"' ? 2 * backslashes + 1 : backslashes, L'\\');
-        quoted.push_back(character);
-        backslashes = 0;
-    }
-    quoted.append(2 * backslashes, L'\\');
-    quoted.push_back(L'"');
-    return quoted;
 }
 
 HANDLE start(const fs::path &program, const std::vector<std::wstring> &arguments,
@@ -244,12 +228,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!raw) return 1;
     const std::vector<std::wstring> arguments(raw + 1, raw + count);
     LocalFree(raw);
-    if (!arguments.empty() && arguments.front() == L"--stage") {
-        if (arguments.size() != 2 || arguments[1].find_first_not_of(L"0123456789.") != std::wstring::npos)
-            return 1;
-        std::string version;
-        for (const auto digit : arguments[1]) version.push_back(static_cast<char>(digit));
-        return stageVersion(root, version) ? 0 : 1;
+    if (!arguments.empty() && (arguments.front() == L"--stage" || arguments.front() == L"--can-stage")) {
+        if ((arguments.size() != 2 && arguments.size() != 3)
+            || arguments[1].find_first_not_of(L"0123456789.-retry") != std::wstring::npos) return 1;
+        std::string directory;
+        for (const auto character : arguments[1]) directory.push_back(static_cast<char>(character));
+        if (directoryVersion(directory).empty()) return 1;
+        const auto target = arguments.size() == 3 ? fs::path(arguments[2]) : root;
+        if (!target.is_absolute()) return 1;
+        if (arguments.front() == L"--can-stage") {
+            const auto state = readState(target);
+            return state && canStage(*state, directory) ? 0 : 1;
+        }
+        return stageVersion(target, directory) ? 0 : 1;
     }
     return launch(root, arguments);
 }

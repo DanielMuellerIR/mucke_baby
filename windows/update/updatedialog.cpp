@@ -8,6 +8,7 @@
 #include "buildinfo.h"
 #include "i18n.h"
 #include "../packaging/installstate.h"
+#include "../packaging/processargs.h"
 #include "updatefeed.h"
 
 #include <QBuffer>
@@ -16,12 +17,12 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QOperatingSystemVersion>
 #include <QPlainTextEdit>
-#include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QStandardPaths>
@@ -178,6 +179,70 @@ public:
     }
 };
 
+constexpr auto packageName = "MuckeBaby-Setup.exe";
+constexpr auto cleanupName = "mucke-setup-cleanup";
+
+std::wstring nativePath(const QString &path) {
+    return QDir::toNativeSeparators(path).toStdWString();
+}
+
+quint64 processCreationTime(HANDLE process) {
+    FILETIME creation{}, exit{}, kernel{}, user{};
+    if (!GetProcessTimes(process, &creation, &exit, &kernel, &user)) return 0;
+    return (static_cast<quint64>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime;
+}
+
+void recordSetupProcess(const QString &directory, HANDLE process, DWORD pid) {
+    const auto creation = processCreationTime(process);
+    if (!creation) return;
+    QFile marker(QDir(directory).filePath(cleanupName));
+    if (marker.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        marker.write("mucke-setup-v1 " + QByteArray::number(static_cast<quint64>(pid))
+                     + ' ' + QByteArray::number(creation) + '\n');
+    }
+}
+
+bool setupStillRunning(DWORD pid, quint64 creation) {
+    const auto process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return GetLastError() != ERROR_INVALID_PARAMETER;
+    const auto actualCreation = processCreationTime(process);
+    const bool running = (actualCreation == 0 || actualCreation == creation)
+        && WaitForSingleObject(process, 0) != WAIT_OBJECT_0;
+    CloseHandle(process);
+    return running;
+}
+
+bool plainPath(const QString &path, bool directory) {
+    const auto attributes = GetFileAttributesW(nativePath(path).c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0
+        && ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) == directory;
+}
+
+void cleanFinishedSetups(const QString &cache) {
+    if (cache.isEmpty()) return;
+    const QDir root(cache);
+    for (const auto &entry : root.entryList({"update-*"}, QDir::Dirs | QDir::NoSymLinks)) {
+        const QDir directory(root.filePath(entry));
+        const auto markerPath = directory.filePath(cleanupName);
+        if (!plainPath(directory.absolutePath(), true) || !plainPath(markerPath, false)) continue;
+        QFile marker(markerPath);
+        if (!marker.open(QIODevice::ReadOnly)) continue;
+        const auto fields = marker.read(80).trimmed().split(' ');
+        const bool complete = marker.atEnd();
+        marker.close();
+        if (!complete || fields.size() != 3 || fields[0] != "mucke-setup-v1") continue;
+        bool pidOk = false, creationOk = false;
+        const auto pid = fields[1].toUInt(&pidOk);
+        const auto creation = fields[2].toULongLong(&creationOk);
+        if (!pidOk || !creationOk || !pid || !creation || setupStillRunning(pid, creation)) continue;
+
+        // Nur den nachweislich zu diesem Setup gehörenden Cache-Eintrag entfernen.
+        const auto package = directory.filePath(packageName);
+        if (QFileInfo::exists(package) && (!plainPath(package, false) || !QFile::remove(package))) continue;
+        if (QFile::remove(markerPath)) root.rmdir(entry);
+    }
+}
+
 struct InstalledLayout {
     QDir root;
     WindowsInstall::InstallState state;
@@ -185,7 +250,8 @@ struct InstalledLayout {
 
 std::optional<InstalledLayout> installedLayout() {
     QDir root(QCoreApplication::applicationDirPath());
-    if (root.dirName() != QStringLiteral(MUCKE_VERSION) || !root.cdUp()
+    const auto directory = root.dirName().toStdString();
+    if (WindowsInstall::directoryVersion(directory) != MUCKE_VERSION || !root.cdUp()
         || root.dirName() != QStringLiteral("versions") || !root.cdUp()
         || !root.exists(QStringLiteral("MuckeBabyLauncher.exe"))) return std::nullopt;
     QFile file(root.filePath(QStringLiteral("mucke-install.state")));
@@ -193,14 +259,15 @@ std::optional<InstalledLayout> installedLayout() {
     const auto bytes = file.read(128);
     if (!file.atEnd()) return std::nullopt;
     const auto state = WindowsInstall::decodeState(std::string_view(bytes.constData(), bytes.size()));
-    if (!state || (state->active != MUCKE_VERSION && state->trial != MUCKE_VERSION)) return std::nullopt;
+    if (!state || (state->active != directory && state->trial != directory)) return std::nullopt;
     return InstalledLayout{root, *state};
 }
 
 bool compatible(const Release &release, const InstalledLayout &layout) {
     const auto &state = layout.state;
-    const auto prepared = state.pending.empty() ? state.trial : state.pending;
-    return newerThan(release, QStringLiteral(MUCKE_VERSION), QString::fromStdString(prepared),
+    const auto &prepared = state.pending.empty() ? state.trial : state.pending;
+    const auto version = WindowsInstall::directoryVersion(prepared);
+    return newerThan(release, QStringLiteral(MUCKE_VERSION), QString::fromLatin1(version.data(), version.size()),
                      QOperatingSystemVersion::current().microVersion());
 }
 
@@ -212,7 +279,8 @@ class UpdateDialog final : public QDialog {
     QBuffer sigBody{&signature};
     QFile packageBody;
     BoundedDownload download;
-    QProcess setup;
+    QTimer setupPoll;
+    HANDLE setupProcess = nullptr;
     QThread *verifier = nullptr;
     std::unique_ptr<QTemporaryDir> temporary;
     std::unique_ptr<VerifiedInstaller> packageLease;
@@ -223,7 +291,6 @@ class UpdateDialog final : public QDialog {
     QPushButton *install;
     QPushButton *later;
     bool quiet;
-    bool runningSetup = false;
 
     void tell(const QString &message) {
         progress->hide();
@@ -236,7 +303,6 @@ class UpdateDialog final : public QDialog {
         packageBody.close();
         packageLease.reset();
         temporary.reset();
-        runningSetup = false;
         later->setEnabled(true);
         tell(message);
     }
@@ -257,6 +323,7 @@ class UpdateDialog final : public QDialog {
                                  "Updates are available for installations made with Windows Setup."));
             return;
         }
+        cleanFinishedSetups(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
         const auto hosts = QSet<QString>{config.feed.host().toLower()};
         feedBody.open(QIODevice::WriteOnly);
         download.start(config.feed, hosts, maximumFeedBytes, 30000, feedBody, [this, hosts](bool ok) {
@@ -307,14 +374,45 @@ class UpdateDialog final : public QDialog {
         progress->setRange(0, 0);
         status->setText(germanOrEnglish("Das Update wird für den nächsten Start vorbereitet …",
                                        "Preparing the update for the next launch …"));
-        runningSetup = true;
         later->setEnabled(false);
-        setup.setWorkingDirectory(installed->root.absolutePath());
-        setup.setStandardOutputFile(QProcess::nullDevice());
-        setup.setStandardErrorFile(QProcess::nullDevice());
-        setup.start(QDir::toNativeSeparators(packageBody.fileName()),
-                    {"/SP-", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS",
-                     "/NORESTARTAPPLICATIONS", "/DIR=" + QDir::toNativeSeparators(installed->root.absolutePath())});
+        const auto program = nativePath(packageBody.fileName());
+        const auto directory = nativePath(installed->root.absolutePath());
+        auto command = WindowsInstall::quoteArgument(program);
+        for (const auto option : {L"/SP-", L"/VERYSILENT", L"/SUPPRESSMSGBOXES", L"/NORESTART",
+                                  L"/NOCLOSEAPPLICATIONS", L"/NORESTARTAPPLICATIONS"}) {
+            command += L' ' + WindowsInstall::quoteArgument(option);
+        }
+        command += L' ' + WindowsInstall::quoteArgument(L"/DIR=" + directory);
+
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                            nullptr, directory.c_str(), &startup, &process)) {
+            finishInstallation(installError());
+            return;
+        }
+        CloseHandle(process.hThread);
+        setupProcess = process.hProcess;
+        recordSetupProcess(temporary->path(), setupProcess, process.dwProcessId);
+        setupPoll.start(200);
+    }
+
+    void checkSetupExit() {
+        if (WaitForSingleObject(setupProcess, 0) != WAIT_OBJECT_0) return;
+        setupPoll.stop();
+        DWORD result = 1;
+        GetExitCodeProcess(setupProcess, &result);
+        CloseHandle(std::exchange(setupProcess, nullptr));
+        const auto installed = installedLayout();
+        if (result != 0 || !installed
+            || WindowsInstall::directoryVersion(installed->state.pending) != release.version.toStdString()) {
+            finishInstallation(installError());
+            return;
+        }
+        finishInstallation(germanOrEnglish("Version %1 ist vorbereitet. Sie startet, wenn du die App beendest und neu öffnest.",
+                                           "Version %1 is prepared. It starts when you quit and reopen the app.")
+                               .arg(release.version));
     }
 
     void verifyPackage() {
@@ -351,7 +449,7 @@ class UpdateDialog final : public QDialog {
             return;
         }
         temporary = std::make_unique<QTemporaryDir>(QDir(cache).filePath("update-XXXXXX"));
-        packageBody.setFileName(temporary->filePath("MuckeBaby-Setup.exe"));
+        packageBody.setFileName(temporary->filePath(packageName));
         if (!temporary->isValid() || !packageBody.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
             finishInstallation(installError());
             return;
@@ -398,30 +496,17 @@ public:
         layout->addWidget(buttons);
         connect(later, &QPushButton::clicked, this, &QDialog::reject);
         connect(install, &QPushButton::clicked, this, [this] { installRelease(); });
-        connect(&setup, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-            if (error == QProcess::FailedToStart) finishInstallation(installError());
-        });
-        connect(&setup, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-                [this](int code, QProcess::ExitStatus exit) {
-            const auto state = installedLayout();
-            if (exit != QProcess::NormalExit || code != 0 || !state
-                || state->state.pending != release.version.toStdString()) {
-                finishInstallation(installError());
-                return;
-            }
-            finishInstallation(germanOrEnglish("Version %1 ist vorbereitet. Sie startet, wenn du die App beendest und neu öffnest.",
-                                          "Version %1 is prepared. It starts when you quit and reopen the app.")
-                              .arg(release.version));
-        });
+        connect(&setupPoll, &QTimer::timeout, this, [this] { checkSetupExit(); });
         QTimer::singleShot(0, this, [this] { receiveFeed(); });
     }
 
     ~UpdateDialog() override {
         delete verifier; // QThread::create unterbricht einen laufenden Prüfvorgang beim Löschen.
-        if (setup.state() != QProcess::NotRunning) {
-            setup.disconnect(this);
-            setup.kill();
-            setup.waitForFinished(1000);
+        if (setupProcess) {
+            // Der unabhängige Installer darf auch nach dem regulären App-Ende fertig werden.
+            if (WaitForSingleObject(setupProcess, 0) != WAIT_OBJECT_0)
+                temporary->setAutoRemove(false);
+            CloseHandle(setupProcess);
         }
         packageBody.close();
     }
@@ -434,7 +519,7 @@ public:
     }
 
     void reject() override {
-        if (!runningSetup) QDialog::reject();
+        if (!setupProcess) QDialog::reject();
     }
 };
 }
