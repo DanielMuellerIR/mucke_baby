@@ -102,6 +102,30 @@ bool stageVersion(const fs::path &root, const std::string &version) {
     return state && stage(*state, version) && writeState(root, *state);
 }
 
+bool controlOnly(const std::vector<std::wstring> &arguments) {
+    if (arguments.empty()) return false;
+    if (arguments.front().empty() || arguments.front().front() != L'-') return true;
+    for (const auto &arg : arguments) {
+        if (arg == L"--version" || arg == L"-v" || arg == L"--help" || arg == L"--help-all" ||
+            arg == L"-h" || arg == L"--status" || arg == L"--stop" || arg == L"--pause" ||
+            arg == L"--screenshots" || arg.rfind(L"--screenshots=", 0) == 0) return true;
+    }
+    return false;
+}
+
+// Die GUI besitzt nicht automatisch eine Konsole. Nur bei Abfragen die
+// expliziten Ausgabekanäle übernehmen, ohne andere Handles zu vererben.
+HANDLE childStream(DWORD stream) {
+    HANDLE copy = nullptr;
+    const auto source = GetStdHandle(stream);
+    if (source && source != INVALID_HANDLE_VALUE &&
+        DuplicateHandle(GetCurrentProcess(), source, GetCurrentProcess(), &copy, 0, TRUE, DUPLICATE_SAME_ACCESS))
+        return copy;
+    SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    return CreateFileW(L"NUL", stream == STD_INPUT_HANDLE ? GENERIC_READ : GENERIC_WRITE,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr);
+}
+
 HANDLE start(const fs::path &program, const std::vector<std::wstring> &arguments,
              HANDLE lease = nullptr, HANDLE ready = nullptr) {
     std::wstring command = quoteArgument(program.native());
@@ -119,10 +143,22 @@ HANDLE start(const fs::path &program, const std::vector<std::wstring> &arguments
         if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size)) return nullptr;
         startup.StartupInfo.cb = sizeof(startup);
     }
-    HANDLE inherited[]{lease, ready};
+    const bool redirect = lease && controlOnly(arguments);
+    const Handle input(redirect ? childStream(STD_INPUT_HANDLE) : nullptr);
+    const Handle output(redirect ? childStream(STD_OUTPUT_HANDLE) : nullptr);
+    const Handle error(redirect ? childStream(STD_ERROR_HANDLE) : nullptr);
+    std::vector<HANDLE> inherited{lease};
+    if (ready) inherited.push_back(ready);
+    if (redirect) {
+        startup.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = input.get();
+        startup.StartupInfo.hStdOutput = output.get();
+        startup.StartupInfo.hStdError = error.get();
+        inherited.insert(inherited.end(), {input.get(), output.get(), error.get()});
+    }
     if (lease && !UpdateProcThreadAttribute(startup.lpAttributeList, 0,
-                                            PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
-                                            (ready ? 2 : 1) * sizeof(HANDLE), nullptr, nullptr)) {
+                                            PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.data(),
+                                            inherited.size() * sizeof(HANDLE), nullptr, nullptr)) {
         DeleteProcThreadAttributeList(startup.lpAttributeList);
         return nullptr;
     }
@@ -152,17 +188,6 @@ int waitForExit(HANDLE process) {
     DWORD result = 1;
     if (WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0) GetExitCodeProcess(process, &result);
     return static_cast<int>(result);
-}
-
-bool controlOnly(const std::vector<std::wstring> &arguments) {
-    if (arguments.empty()) return false;
-    if (arguments.front().empty() || arguments.front().front() != L'-') return true;
-    for (const auto &arg : arguments) {
-        if (arg == L"--version" || arg == L"-v" || arg == L"--help" || arg == L"--help-all" ||
-            arg == L"-h" || arg == L"--status" || arg == L"--stop" || arg == L"--pause" ||
-            arg == L"--screenshots" || arg.rfind(L"--screenshots=", 0) == 0) return true;
-    }
-    return false;
 }
 
 int launch(const fs::path &root, const std::vector<std::wstring> &arguments) {
