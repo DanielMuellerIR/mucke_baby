@@ -84,13 +84,22 @@ verwenden temporäre Profile. Der Audiotest spielt synthetische Töne.
 ```powershell
 .\windows\integration\tests\app-cli.ps1 -AppExe "$runtime\MuckeBaby.exe" -CliExe "$runtime\mucke-baby.exe"
 python .\windows\integration\tests\radio_runtime.py --app "$runtime\MuckeBaby.exe" --ffmpeg "$runtime\ffmpeg.exe" --hls --timeshift
+python .\windows\integration\tests\recording_update.py --runtime "$runtime" --launcher .\build\windows\build\MuckeBabyLauncher.exe
 .\windows\visual\capture.ps1 -Application "$runtime\MuckeBaby.exe" -Output C:\Pruefung\Bilder
 ```
+
+Die Aufnahmeprobe startet den Player mit einem lokalen ICY-Sender. Zwei
+Kopien desselben Laufzeitpakets erhalten getrennte Versionsordner. Die
+Probe kontrolliert den fortlaufenden Mitschnitt beim Vorbereiten der
+zweiten Kopie und vergleicht die Audiodaten nach dem Neustart bytegenau.
+Die Datenmigration zwischen verschiedenen Produktversionen bleibt eine
+eigene Releaseprüfung.
 
 Die [Audioprüfung](../windows/audio/tests/README.md), [Bild- und Bedienprüfung](../windows/visual/README.md)
 und der [lokale HTTPS-Test](../windows/update/tests/README.md) beschreiben die
 weiteren Voraussetzungen. `windows/tests/installed-app.ps1 -Setup <Datei>`
 prüft auf einem eigenen Testkonto ohne bestehende Installation den ersten
-Start mit reduziertem Suchpfad, geladene Bibliotheken, öffentliche Sender,
+Start mit reduziertem Suchpfad, Direktstart ohne Fenster, Versionsausgabe,
+geladene Bibliotheken, öffentliche Sender,
 Konsole und Deinstallation. Die Probe verändert vorübergehend Startmenü
 und Installationsregistrierung dieses Kontos.
