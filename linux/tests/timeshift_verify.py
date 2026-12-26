@@ -105,6 +105,17 @@ def build(root, work):
     return version
 
 
+def create_late_bitrate_change(destination, rate):
+    with destination.open('wb') as output:
+        for frequency, bitrate in [(440, 128), (880, 64)]:
+            # Gleiche Layer-/Raten-/Kanalparameter, aber ein Bitratenwechsel
+            # erst nach der üblichen ersten Freigabe des Livepuffers.
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                f'sine=frequency={frequency}:sample_rate={rate}:duration=6',
+                '-c:a', 'libmp3lame', '-b:a', f'{bitrate}k', '-write_xing', '0',
+                '-id3v2_version', '0', '-f', 'mp3', 'pipe:1'], check=True, timeout=50, stdout=output)
+
+
 def case(root, work, spec, keep, args):
     name, codec, rate, vbr = spec
     directory = work/name
@@ -114,7 +125,10 @@ def case(root, work, spec, keep, args):
     # die Startgrenze mit identischen Samples statt statistischem Rauschen.
     encoder = ['-c:a','libmp3lame', '-q:a','3'] if codec=='mp3' and vbr else ['-c:a','libmp3lame','-b:a','128k'] if codec=='mp3' else ['-c:a','aac','-profile:a','aac_low','-aac_pns','0','-b:a','96k']
     container = (['-write_xing','1','-id3v2_version','4','-metadata','title=PCM boundary gate'] if '-xing-' in name else ['-write_xing','0','-id3v2_version','4','-metadata','title=PCM boundary gate'] if '-id3-' in name else ['-write_xing','0','-id3v2_version','0']) if codec=='mp3' else ['-f','adts']
-    if not args.fixtures:
+    late_bitrate_change = name == 'mp3-late-vbr-48000'
+    if not args.fixtures and late_bitrate_change:
+        create_late_bitrate_change(source, rate)
+    elif not args.fixtures:
         run(['ffmpeg','-v','error','-f','lavfi','-i',f'sine=frequency=440:sample_rate={rate}:duration=6','-f','lavfi','-i',f'sine=frequency=880:sample_rate={rate}:duration=6','-filter_complex','[0:a][1:a]concat=n=2:v=0:a=1',*encoder,*container,'-y',source])
     data = source.read_bytes()
     index = frame_index(data,codec)
@@ -146,11 +160,14 @@ def case(root, work, spec, keep, args):
     reject_vbr = args.windows_cbr_only and vbr
     if ('-xing-' in name or reject_vbr) and not args.probe:
         if reject_vbr:
-            assert len({data[offset+2] >> 4 for offset, _, _ in index}) > 1, 'VBR-Fixture ohne wechselnde MP3-Bitrate'
+            bitrate_indices = [data[offset+2] >> 4 for offset, _, _ in index]
+            assert len(set(bitrate_indices)) > 1, 'VBR-Fixture ohne wechselnde MP3-Bitrate'
         mode = 'initial' if reject_vbr and args.initial_live else 'buffer'
         command = [args.binary, source, directory/'rejected.pcm', mode, demux, '0', rate, correction, marker_offset]
         if mode == 'initial':
             initial_count = math.ceil(1/duration - .000001) + math.ceil(3/duration - .000001)
+            if late_bitrate_change:
+                assert len(set(bitrate_indices[:initial_count])) == 1, 'Bitratenwechsel vor Freigabe des Livepuffers'
             command.append(index[initial_count][0])
         rejected = subprocess.run([str(x) for x in command], timeout=50)
         reason = ('Wechselnde MP3-Frame-Bitrate; Windows spielt live.' if reject_vbr
@@ -238,13 +255,19 @@ def main():
     args.binary = (args.binary or work/'pcm').resolve()
     version = subprocess.check_output([str(args.binary),'--version'],text=True).strip()
     reports = []
-    for spec in CASES:
+    cases = CASES.copy()
+    if args.windows_decoder_corrections:
+        cases.append(('mp3-cbr-22050', 'mp3', 22050, False))
+    if args.windows_cbr_only:
+        cases.append(('mp3-late-vbr-48000', 'mp3', 48000, True))
+    for spec in cases:
         if not args.case or spec[0] in args.case:
             reports += case(root,work,spec,args.keep_pcm,args)
     summary = dict(libvlc=version,probe=args.probe,passed=all(x['passed'] for x in reports),reports=reports)
     if args.windows_decoder_corrections:
         summary['windowsDecoderCorrections'] = True
         summary['windowsCbrOnly'] = args.windows_cbr_only
+        summary['initialLive'] = args.initial_live
     (work/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
     assert reports and summary['passed'], 'PCM-/Clock-Gate fehlgeschlagen; report.json/summary.json prüfen'
 
