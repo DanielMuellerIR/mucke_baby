@@ -14,6 +14,7 @@
 #ifdef Q_OS_WIN
 #include "../../../windows/storage/ntfsdocument.h"
 #include <QHash>
+#include <QRegularExpression>
 #else
 #include <fcntl.h>
 #include <unistd.h>
@@ -68,6 +69,14 @@ static int completeHeader(const QByteArray &bytes, const QString &extension) {
     }
     return 0;
 }
+struct Recorder::IndexContents {
+    QVector<Recording> recordings;
+    QVector<RecordingBoundary> boundaries;
+#ifdef Q_OS_WIN
+    QHash<QString, QString> identities;
+#endif
+};
+
 #ifdef Q_OS_WIN
 struct Recorder::Storage {
     Ntfs::Directory directory;
@@ -154,19 +163,56 @@ Recorder::~Recorder() {
 }
 bool Recorder::load() {
 #ifdef Q_OS_WIN
-    DWORD currentError = ERROR_SUCCESS, previousError = ERROR_SUCCESS;
-    auto current = storage->directory.openRead(indexName, &currentError);
-    auto previous = storage->directory.openRead(previousIndexName, &previousError);
-    if ((!current && !Ntfs::absent(currentError)) || (!previous && !Ntfs::absent(previousError)))
-        return false;
-    if (!current && !previous)
+    struct Generation {
+        Ntfs::FileStamp stamp;
+        bool missing = false;
+        std::optional<IndexContents> contents;
+    };
+    const auto read = [this](std::wstring_view name) {
+        Generation result;
+        DWORD error = ERROR_SUCCESS;
+        const auto file = storage->directory.openRead(name, &error);
+        result.missing = !file && Ntfs::absent(error);
+        result.stamp = Ntfs::stamp(file.get());
+        IndexContents decoded;
+        if (result.stamp && decodeIndex(readIndex(file.get(), result.stamp), decoded))
+            result.contents = std::move(decoded);
+        return result;
+    };
+    auto current = read(indexName);
+    auto previous = read(previousIndexName);
+    auto &chosen = current.contents ? current.contents : previous.contents;
+    if (!chosen)
+        return current.missing && previous.missing;
+    entries = std::move(chosen->recordings);
+    boundaries = std::move(chosen->boundaries);
+    storage->identities = std::move(chosen->identities);
+    storage->index = {current.contents ? current.stamp : Ntfs::FileStamp{},
+                      previous.contents ? previous.stamp : Ntfs::FileStamp{}};
+
+    // Gültige Metadaten bleiben auch lesbar, wenn ein belegter Indexname
+    // sich nicht sicher freimachen lässt. Speichern und Löschen bleiben dann gesperrt.
+    bool archived = false;
+    const auto preserve = [&](const Generation &generation, std::wstring_view name, const QString &prefix) {
+        if (generation.missing || generation.contents)
+            return true;
+        if (!generation.stamp)
+            return false;
+        const auto held = storage->directory.openFile(name, GENERIC_READ | DELETE, 0, OPEN_EXISTING);
+        if (!(Ntfs::stamp(held.get()) == generation.stamp))
+            return false;
+        const auto archive = (prefix + ".broken-" + identifier() + ".json").toStdWString();
+        if (!Ntfs::publish(held.get(), storage->directory, archive))
+            return false;
+        archived = true;
         return true;
-    storage->index.current = Ntfs::stamp(current.get());
-    storage->index.previous = Ntfs::stamp(previous.get());
-    const auto previousBytes = readIndex(previous.get(), storage->index.previous);
-    if (previous && QJsonDocument::fromJson(previousBytes).object().value("format") != indexFormat)
-        return false;
-    const auto contents = current ? readIndex(current.get(), storage->index.current) : previousBytes;
+    };
+    const bool ready = preserve(current, indexName, "index.current")
+        && preserve(previous, previousIndexName, "index.previous");
+    if (ready && archived)
+        message = germanOrEnglish("Aufnahmeindex wiederhergestellt; beschädigte Indexdatei wurde gesichert",
+                                  "Recording index recovered; damaged index file was preserved");
+    return ready;
 #else
     int fd = ::openat(rootFD, "index.json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return errno == ENOENT;
@@ -176,17 +222,31 @@ bool Recorder::load() {
     qint64 offset = 0;
     while (offset < contents.size()) { const ssize_t count = ::read(fd, contents.data() + offset, size_t(contents.size() - offset)); if (count <= 0) { ::close(fd); return false; } offset += count; }
     ::close(fd);
+    IndexContents decoded;
+    if (!decodeIndex(contents, decoded))
+        return false;
+    entries = std::move(decoded.recordings);
+    boundaries = std::move(decoded.boundaries);
+    return true;
 #endif
+}
+
+bool Recorder::decodeIndex(const QByteArray &contents, IndexContents &decoded) const {
     QJsonParseError error;
     const QJsonDocument document = QJsonDocument::fromJson(contents, &error);
     if (error.error != QJsonParseError::NoError || !document.isObject() || document.object().value("version").toInt() != 1 || !document.object().value("recordings").isArray()) return false;
 #ifdef Q_OS_WIN
-    if (document.object().value("format") != indexFormat)
+    if (document.object().value("format") != indexFormat || !document.object().value("currentBoundaries").isArray())
         return false;
 #endif
     const QJsonArray array = document.object().value("recordings").toArray();
     const auto savedBoundaries = document.object().value("currentBoundaries").toArray();
     if (array.size() > 8192) return false;
+#ifdef Q_OS_WIN
+    static const QRegularExpression identityPattern(QStringLiteral("^[0-9a-f]{1,16}:[0-9a-f]{32}$"));
+    if (savedBoundaries.size() > 4096)
+        return false;
+#endif
     QSet<QString> seenIDs, seenFiles;
     for (const QJsonValue &value : array) {
         const QJsonObject object = value.toObject();
@@ -194,24 +254,30 @@ bool Recorder::load() {
         r.id = object.value("id").toString(); r.file = object.value("file").toString(); r.station = object.value("station").toString();
         r.sessionID = object.value("sessionID").toString(); r.ext = object.value("ext").toString();
         r.start = date(object.value("start")); r.end = date(object.value("end")); r.receivedEnd = date(object.value("receivedEnd"));
-        if (r.id.isEmpty() || !plainName(r.file) || !r.start.isValid() || seenIDs.contains(r.id) || seenFiles.contains(r.file)
-            || !QStringList{"mp3", "aac", "ogg", "flac"}.contains(r.ext) || !r.file.endsWith("." + r.ext)) continue;
+        const bool valid = !r.id.isEmpty() && plainName(r.file) && r.start.isValid() && !seenIDs.contains(r.id)
+            && QStringList{"mp3", "aac", "ogg", "flac"}.contains(r.ext) && r.file.endsWith("." + r.ext);
 #ifdef Q_OS_WIN
         const auto key = r.file.toCaseFolded();
-        if (seenFiles.contains(key))
-            continue;
+        const auto storedIdentity = object.value("fileIdentity").toString();
+        if (!valid || !Ntfs::validName(r.file.toStdWString()) || seenFiles.contains(key)
+            || !identityPattern.match(storedIdentity).hasMatch())
+            return false;
+        seenIDs.insert(r.id);
+        seenFiles.insert(key);
         const auto file = storage->directory.openRead(r.file.toStdWString());
         const auto info = Ntfs::stamp(file.get());
-        const auto identity = fileIdentity(info);
-        if (identity.isEmpty() || identity != object.value("fileIdentity").toString())
+        if (fileIdentity(info) != storedIdentity)
             continue;
-        storage->identities.insert(r.id, identity);
+        decoded.identities.insert(r.id, storedIdentity);
         r.bytes = info.size;
         const QDateTime modified = QDateTime::fromMSecsSinceEpoch((info.modified - 116444736000000000LL) / 10000, Qt::UTC);
 #else
-        const auto &key = r.file;
+        if (!valid || seenFiles.contains(r.file))
+            continue;
         struct stat fileInfo{};
         if (::fstatat(rootFD, QFile::encodeName(r.file).constData(), &fileInfo, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(fileInfo.st_mode)) continue;
+        seenIDs.insert(r.id);
+        seenFiles.insert(r.file);
         r.bytes = fileInfo.st_size;
         const QDateTime modified = QDateTime::fromSecsSinceEpoch(fileInfo.st_mtime, Qt::UTC);
 #endif
@@ -221,20 +287,26 @@ bool Recorder::load() {
             r.end = r.receivedEnd >= r.start ? r.receivedEnd : r.start;
         }
         r.active = false;
-        seenIDs.insert(r.id); seenFiles.insert(key); entries.append(r);
+        decoded.recordings.append(r);
     }
     QMap<QString, qint64> sizes;
-    for (const auto &r : std::as_const(entries)) sizes.insert(r.id, r.bytes);
+    for (const auto &r : std::as_const(decoded.recordings)) sizes.insert(r.id, r.bytes);
     QSet<QString> firstBoundary;
     for (qsizetype i = std::max<qsizetype>(0, savedBoundaries.size() - 4096); i < savedBoundaries.size(); ++i) {
         const auto object = savedBoundaries[i].toObject(); RecordingBoundary b;
         b.recordingID = object.value("recordingID").toString();
         const double offset = object.value("byteOffset").toDouble(object.value("bytes").toDouble(-1));
-        if (!sizes.contains(b.recordingID) || !std::isfinite(offset) || offset < 0 || offset > double(sizes.value(b.recordingID)) || std::floor(offset) != offset) continue;
+        const bool valid = std::isfinite(offset) && offset >= 0 && std::floor(offset) == offset;
+#ifdef Q_OS_WIN
+        if (!valid || !seenIDs.contains(b.recordingID))
+            return false;
+#endif
+        if (!valid || !sizes.contains(b.recordingID) || offset > double(sizes.value(b.recordingID)))
+            continue;
         b.trackID = object.value("trackID").toString(); b.raw = object.value("raw").toString(object.value("title").toString()).left(4096);
         b.byteOffset = qint64(offset); b.receivedAt = date(object.value("receivedAt")); b.captureStart = object.value("captureStart").toBool(false);
         b.partialStart = object.contains("partialStart") ? object.value("partialStart").toBool() : !firstBoundary.contains(b.recordingID);
-        firstBoundary.insert(b.recordingID); boundaries.append(b);
+        firstBoundary.insert(b.recordingID); decoded.boundaries.append(b);
     }
     return true;
 }

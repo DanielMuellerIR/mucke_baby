@@ -3,6 +3,9 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <iostream>
@@ -80,6 +83,137 @@ bool regularLifecycle(const QString &path) {
     return ok;
 }
 
+QByteArray readFile(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+bool writeFile(const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+}
+
+bool record(Recorder &recorder, const QString &name) {
+    recorder.beginSession(name, name);
+    recorder.setEnabled(true);
+    recorder.audio(audio);
+    const bool active = recorder.active();
+    recorder.finish();
+    return active;
+}
+
+struct Generations {
+    QString current, previous, firstID, secondID, secondFile;
+    QByteArray older;
+};
+
+bool createGenerations(const QString &path, Generations &generations) {
+    const QDir directory(path);
+    generations.current = directory.filePath("index.json");
+    generations.previous = directory.filePath(".mucke-index.previous.json");
+    {
+        Recorder writer(path);
+        writer.initialize();
+        if (!record(writer, "first") || writer.list().size() != 1)
+            return false;
+        generations.firstID = writer.list().first().id;
+        generations.older = readFile(generations.current);
+        if (generations.older.isEmpty() || !record(writer, "second") || writer.list().size() != 2)
+            return false;
+        generations.secondID = writer.list().last().id;
+        generations.secondFile = directory.filePath(writer.list().last().file);
+    }
+    return writeFile(generations.previous, generations.older);
+}
+
+bool damagedPrevious(const QString &path) {
+    Generations generations;
+    if (!check(createGenerations(path, generations), "seed distinct index generations"))
+        return false;
+    {
+        Recorder loader(path);
+        loader.initialize();
+        if (!check(loader.list().size() == 2, "valid current index preferred over valid previous index"))
+            return false;
+    }
+    auto invalid = QJsonDocument::fromJson(generations.older).object();
+    invalid.insert("recordings", QJsonArray{QJsonObject{}});
+    const auto damaged = QJsonDocument(invalid).toJson();
+    if (!check(writeFile(generations.previous, damaged), "write structurally damaged previous generation"))
+        return false;
+    Recorder recovered(path);
+    recovered.initialize();
+    bool ok = check(recovered.list().size() == 2 && sameAudio(recovered, generations.secondID, audio),
+                    "valid current index remains usable when the previous generation is damaged");
+    const auto archived = QDir(path).entryList({"index.previous.broken-*.json"}, QDir::Files);
+    ok &= check(archived.size() == 1 && readFile(QDir(path).filePath(archived.value(0))) == damaged,
+                "damaged previous generation was archived byte for byte");
+    ok &= check(record(recovered, "new-after-broken-previous") && recovered.list().size() == 3,
+                "new capture can rotate indexes after preserving a damaged previous generation");
+    ok &= check(archived.size() == 1 && readFile(QDir(path).filePath(archived.value(0))) == damaged,
+                "new generation does not overwrite the archived previous generation");
+    return ok;
+}
+
+bool damagedCurrent(const QString &path) {
+    Generations generations;
+    const QByteArray damaged("{truncated index");
+    if (!check(createGenerations(path, generations) && writeFile(generations.current, damaged),
+               "seed a damaged current generation and valid previous generation"))
+        return false;
+    Recorder recovered(path);
+    recovered.initialize();
+    bool ok = check(recovered.list().size() == 1 && recovered.list().first().id == generations.firstID
+                        && sameAudio(recovered, generations.firstID, audio),
+                    "recorder loads the valid previous generation when the current index is damaged");
+    const auto archived = QDir(path).entryList({"index.current.broken-*.json"}, QDir::Files);
+    ok &= check(archived.size() == 1 && readFile(QDir(path).filePath(archived.value(0))) == damaged,
+                "damaged current generation was archived byte for byte");
+    ok &= check(record(recovered, "new-after-broken-current") && recovered.list().size() == 2,
+                "new capture can publish after falling back to the previous index");
+    ok &= check(readFile(generations.secondFile) == audio
+                    && archived.size() == 1 && readFile(QDir(path).filePath(archived.value(0))) == damaged,
+                "recovery retains uncatalogued audio and the archived current index");
+    return ok;
+}
+
+bool unsafePrevious(const QString &path) {
+    Generations generations;
+    if (!check(createGenerations(path, generations), "seed indexes before blocked-backup test"))
+        return false;
+    const auto foreign = QDir(path).filePath("unrelated.json");
+    if (!check(writeFile(foreign, "foreign index content") && QFile::remove(generations.previous)
+                   && CreateHardLinkW(QDir::toNativeSeparators(generations.previous).toStdWString().c_str(),
+                                      QDir::toNativeSeparators(foreign).toStdWString().c_str(), nullptr),
+               "place a foreign hardlink at the previous index name"))
+        return false;
+    const auto before = readFile(generations.current);
+    Recorder recovered(path);
+    recovered.initialize();
+    bool ok = check(recovered.list().size() == 2 && sameAudio(recovered, generations.firstID, audio),
+                    "safe current index stays readable when the backup path cannot be opened");
+    ok &= check(!recovered.remove(generations.firstID) && !record(recovered, "blocked"),
+                "capture and deletion are unavailable while an untrusted backup blocks safe rotation");
+    ok &= check(readFile(foreign) == "foreign index content" && readFile(generations.previous) == "foreign index content"
+                    && readFile(generations.current) == before,
+                "both index paths and the foreign hardlink contents remain untouched");
+    return ok;
+}
+
+bool bothDamaged(const QString &path) {
+    const QDir directory(path);
+    const auto current = directory.filePath("index.json");
+    const auto previous = directory.filePath(".mucke-index.previous.json");
+    if (!check(QDir().mkpath(path) && writeFile(current, "bad current") && writeFile(previous, "bad previous"),
+               "seed two unreadable indexes"))
+        return false;
+    Recorder recorder(path);
+    recorder.initialize();
+    return check(recorder.list().isEmpty() && !record(recorder, "blocked") && readFile(current) == "bad current"
+                    && readFile(previous) == "bad previous" && directory.entryList({"*.broken-*.json"}, QDir::Files).isEmpty(),
+                 "when neither generation validates, both original index files stay untouched");
+}
+
 bool interruptedLifecycle(const QString &path) {
     QProcess process;
     process.start(QCoreApplication::applicationFilePath(), {"--quit-without-cleanup", path});
@@ -120,6 +254,11 @@ int main(int argc, char **argv) {
     if (!check(root && root.freeBytes(free) && free >= 10ULL * 1024 * 1024 * 1024, "NTFS fixture has at least 10 GiB available"))
         return 2;
     const bool regular = regularLifecycle(QDir(fixture.path()).filePath("regular"));
-    const bool interrupted = interruptedLifecycle(QDir(fixture.path()).filePath("interrupted"));
-    return regular && interrupted ? 0 : 1;
+    const auto path = QDir(fixture.path());
+    const bool interrupted = interruptedLifecycle(path.filePath("interrupted"));
+    const bool previous = damagedPrevious(path.filePath("damaged-previous"));
+    const bool current = damagedCurrent(path.filePath("damaged-current"));
+    const bool unsafe = unsafePrevious(path.filePath("unsafe-previous"));
+    const bool both = bothDamaged(path.filePath("both-damaged"));
+    return regular && interrupted && previous && current && unsafe && both ? 0 : 1;
 }

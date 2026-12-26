@@ -45,7 +45,9 @@ private:
     RecordingBoundary boundary(const Track &, qint64 offset, bool captureStart, bool partialStart) const;
     QDateTime now() const;
     void fail(QString);
+    struct IndexContents;
     bool load();
+    bool decodeIndex(const QByteArray &, IndexContents &) const;
     bool hasOpenFile() const;
     bool storageReady() const;
     QString root, station, session, extension, message;
