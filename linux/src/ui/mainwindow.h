@@ -13,7 +13,7 @@ public:
     void showMiniPlayer();
     void showVisualizer();
     void applyTheme(QString id);
-    void captureScreenshots(QString directory);
+    bool captureScreenshots(QString directory);
 private:
     class Impl;
     std::unique_ptr<Impl> d;

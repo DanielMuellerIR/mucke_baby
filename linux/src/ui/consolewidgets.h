@@ -46,6 +46,7 @@ QIcon icon(Symbol, QColor, int size = 18);
 class ActionButton final : public QPushButton {
   public:
     QColor ink;
+    double fontScale = 1;
     explicit ActionButton(QString caption, QWidget *parent = nullptr);
 
   protected:
@@ -117,6 +118,7 @@ class ItemDelegate final : public QStyledItemDelegate {
   public:
     enum class Kind { Station, Track };
     QString theme = "schlicht";
+    double fontScale = 1;
     Kind kind;
     explicit ItemDelegate(Kind, QObject *parent = nullptr);
     void paint(QPainter *, const QStyleOptionViewItem &, const QModelIndex &) const override;
@@ -134,12 +136,15 @@ class Visualizer final : public QWidget {
     double meterLevel = 0;
     QElapsedTimer elapsed;
     qint64 previousFrame = 0;
+    bool captureFrame = false;
+    void advanceFrame(qint64 timestamp, double dt);
     void paintMeter(QPainter &, QRectF, int channel, double level);
 
   public:
     QString theme = "schlicht";
     QVector<float> wave, spectrum;
     float rms = 0;
+    void setCaptureFrame(bool enabled);
     explicit Visualizer(QWidget *parent = nullptr);
 
   protected:

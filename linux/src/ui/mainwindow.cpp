@@ -13,7 +13,11 @@
 #include "updatedialog.h"
 #include "songexportdialog.h"
 #include "songexportfile_p.h"
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <QThread>
+#include <array>
 #include <QtWidgets>
 #include <algorithm>
 #include <cmath>
@@ -30,6 +34,19 @@ const QStringList themeIDs = {"schlicht", "acid", "retro", "fanzine", "stack", "
 const QStringList themeNames = {"Standard",  "Acid Rave", "Retro",     "Fanzine",
                                 "GuitarAmp", "Danish",    "Black MIDI"};
 const QString defaultThemeID = "midi";
+constexpr int minimumZoom = -3, maximumZoom = 5;
+
+QString stationSearchKey(const QString &text) {
+    static const QRegularExpression marks(QStringLiteral("\\p{M}"));
+    return text.normalized(QString::NormalizationForm_KD).toCaseFolded().remove(marks);
+}
+QString recognitionLabel() {
+#ifdef Q_OS_WIN
+    return germanOrEnglish("Musikerkennung unter Windows", "Music recognition on Windows");
+#else
+    return germanOrEnglish("Musikerkennung unter Linux", "Music recognition on Linux");
+#endif
+}
 using Console::colors;
 using Console::Surface;
 using Console::SurfaceWidget;
@@ -45,6 +62,20 @@ class ActivityObserver final : public QObject {
             changed)
             changed();
         return false;
+    }
+};
+class ElidingLabel final : public QLabel {
+public:
+    using QLabel::QLabel;
+    QSize minimumSizeHint() const override {
+        return {0, QLabel::minimumSizeHint().height()};
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setPen(palette().color(foregroundRole()));
+        painter.drawText(rect(), Qt::AlignVCenter | Qt::AlignLeading,
+                         fontMetrics().elidedText(text(), Qt::ElideRight, width()));
     }
 };
 using DialogWidgets::button;
@@ -144,6 +175,10 @@ class MainWindow::Impl {
     QTimer runtimeTimer;
     QTimer geometrySaveTimer;
     bool capturing = false;
+    int uiZoom = 0;
+    QAction *zoomIn = nullptr, *zoomOut = nullptr, *zoomReset = nullptr;
+    std::array<QAction *, 5> stationSlots{};
+    double fontScale() const { return std::clamp(1.0 + uiZoom * .13, .7, 1.8); }
     QElapsedTimer playbackClock;
     QString clockStation;
     bool framePending = false, visualizationActive = false;
@@ -165,8 +200,17 @@ class MainWindow::Impl {
     Impl(MainWindow *window, LibraryStore *s, CatalogService *c, MediaEngine *m)
         : q(window), store(s), catalog(c), media(m) {
         Console::initializeFonts();
-        if (store->settings()["updateChecks"].toBool(false))
-            QTimer::singleShot(3000, q, [this] { checkForUpdates(q, true); });
+        const auto arguments = QCoreApplication::arguments();
+        const bool screenshotRun = std::any_of(arguments.cbegin(), arguments.cend(), [](const QString &argument) {
+            return argument == "--screenshots" || argument.startsWith("--screenshots=");
+        });
+        if (!screenshotRun && store->settings()["updateChecks"].toBool(false)) {
+            QTimer::singleShot(3000, q, [this] {
+                if (store->settings()["updateChecks"].toBool(false) && !capturing)
+                    checkForUpdates(q, true);
+            });
+        }
+        uiZoom = std::clamp(store->settings()["uiZoom"].toInt(), minimumZoom, maximumZoom);
         auto language = store->settings()["language"].toString();
         if (language == "de" || language == "en")
             QLocale::setDefault(QLocale(language));
@@ -247,10 +291,8 @@ class MainWindow::Impl {
         stationsCaption->setObjectName("sectionHeading");
         stationHeading->addWidget(stationsCaption);
         stationHeading->addStretch();
-        iconButton(Symbol::List, germanOrEnglish("Sender auswählen", "Choose station"), stationHeading, [this] {
-            search->setFocus();
-            search->selectAll();
-        });
+        iconButton(Symbol::List, germanOrEnglish("Sender schnell auswählen (Strg+K)", "Quick station selection (Ctrl+K)"),
+                   stationHeading, [this] { quickSelection(); }, "quickStationOpen");
         iconButton(Symbol::Folder, germanOrEnglish("Sendergruppen", "Station groups"), stationHeading,
                    [this] { groupsDialog(); });
         ll->addLayout(stationHeading);
@@ -262,7 +304,8 @@ class MainWindow::Impl {
         search = new QLineEdit;
         search->setObjectName("stationSearch");
         search->setPlaceholderText(germanOrEnglish("Sender suchen …", "Search stations …"));
-        search->setFixedHeight(30);
+        search->setMinimumHeight(30);
+        search->setAccessibleName(germanOrEnglish("Sender suchen", "Search stations"));
         filterLayout->addWidget(search);
         auto *filters = new QHBoxLayout;
         group = new QComboBox;
@@ -270,6 +313,9 @@ class MainWindow::Impl {
         favorites->setToolTip(germanOrEnglish("Nur Favoriten", "Favorites only"));
         favorites->setAccessibleName(favorites->toolTip());
         group->setMaximumWidth(180);
+        group->setMinimumContentsLength(8);
+        group->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        group->setAccessibleName(germanOrEnglish("Sendergruppe", "Station group"));
         filters->addWidget(group);
         filters->addWidget(favorites);
         filters->addStretch();
@@ -282,6 +328,7 @@ class MainWindow::Impl {
         stationModel->setHorizontalHeaderLabels({germanOrEnglish("Sender", "Station"), "★"});
         stationView = table(stationModel);
         stationView->setObjectName("stations");
+        stationView->setAccessibleName(germanOrEnglish("Senderliste", "Station list"));
         stationView->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
         stationView->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
         stationView->horizontalHeader()->setMinimumSectionSize(24);
@@ -302,7 +349,7 @@ class MainWindow::Impl {
         rl->setSpacing(0);
         auto *rightHeading = new QHBoxLayout;
         rightHeading->setContentsMargins(10, 5, 8, 5);
-        historyHeading = new QLabel(germanOrEnglish("Verlauf", "History"));
+        historyHeading = new ElidingLabel(germanOrEnglish("Verlauf", "History"));
         historyHeading->setObjectName("historyHeading");
         rightHeading->addWidget(historyHeading);
         rightHeading->addStretch();
@@ -328,6 +375,7 @@ class MainWindow::Impl {
                                     : index == 2      ? germanOrEnglish("Aufnahmen", "Recordings")
                                     : theme == "midi" ? "PLAYBACK_HISTORY"
                                                       : germanOrEnglish("Verlauf", "History"));
+            historyHeading->setToolTip(historyHeading->text());
         });
         historyModel = new QStandardItemModel(q);
         bookmarkModel = new QStandardItemModel(q);
@@ -350,11 +398,15 @@ class MainWindow::Impl {
         period->addItems({germanOrEnglish("Alle Zeiten", "All time"), germanOrEnglish("Heute", "Today"), germanOrEnglish("7 Tage", "7 days"),
                           germanOrEnglish("30 Tage", "30 days"), germanOrEnglish("Zeitraum …", "Custom dates …")});
         period->setObjectName("historyPeriod");
-        historySearch->setFixedHeight(30);
+        historySearch->setMinimumHeight(30);
+        historySearch->setAccessibleName(germanOrEnglish("Titel oder Künstler filtern", "Filter title or artist"));
         hl->addWidget(historySearch);
         historySearch->setMinimumWidth(120);
         historyStation->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        historyStation->setMinimumContentsLength(12);
+        historyStation->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        historyStation->setMinimumWidth(64);
+        historyStation->setAccessibleName(germanOrEnglish("Verlauf nach Sender filtern", "Filter history by station"));
+        period->setAccessibleName(germanOrEnglish("Zeitraum", "Date range"));
         hf->addWidget(historyStation, 1);
         hf->addWidget(period);
         hl->addLayout(hf);
@@ -362,7 +414,7 @@ class MainWindow::Impl {
         historyCount->setObjectName("resultCount");
         hl->addWidget(historyCount);
         historyDates = new QWidget;
-        auto *dateLayout = new QHBoxLayout(historyDates);
+        auto *dateLayout = new QFormLayout(historyDates);
         dateLayout->setContentsMargins(0, 0, 0, 0);
         historyFrom = new QDateEdit(QDate::currentDate().addDays(-6));
         historyTo = new QDateEdit(QDate::currentDate());
@@ -372,10 +424,9 @@ class MainWindow::Impl {
             date->setDisplayFormat("yyyy-MM-dd");
             date->setCalendarPopup(true);
         }
-        dateLayout->addWidget(new QLabel(germanOrEnglish("Von", "From")));
-        dateLayout->addWidget(historyFrom, 1);
-        dateLayout->addWidget(new QLabel(germanOrEnglish("Bis", "Through")));
-        dateLayout->addWidget(historyTo, 1);
+        dateLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        dateLayout->addRow(germanOrEnglish("Von", "From"), historyFrom);
+        dateLayout->addRow(germanOrEnglish("Bis", "Through"), historyTo);
         historyDates->hide();
         hl->addWidget(historyDates);
         QObject::connect(historyFrom, &QDateEdit::dateChanged, q, [this](QDate date) {
@@ -390,6 +441,7 @@ class MainWindow::Impl {
         });
         historyView = table(historyModel);
         historyView->setObjectName("history");
+        historyView->setAccessibleName(germanOrEnglish("Wiedergabeverlauf", "Playback history"));
         historyView->setMinimumHeight(90);
         historyView->setSelectionMode(QAbstractItemView::ExtendedSelection);
         historyView->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -586,7 +638,7 @@ class MainWindow::Impl {
         titleScroll->viewport()->setAutoFillBackground(false);
         titleScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         footer->addWidget(titleScroll, 1);
-        iconButton(Symbol::Recognition, germanOrEnglish("Musikerkennung unter Linux", "Music recognition on Linux"), footer,
+        iconButton(Symbol::Recognition, recognitionLabel(), footer,
                    [this] { recognition(); });
         bookmark = iconButton(Symbol::Heart,
                               germanOrEnglish("Aktuellen Titel merken (Strg+D)", "Bookmark current track (Ctrl+D)"),
@@ -647,7 +699,7 @@ class MainWindow::Impl {
                 store->exportLibrary(path);
         });
         file->addAction(germanOrEnglish("Gruppen …", "Groups …"), q, [this] { groupsDialog(); });
-        file->addAction(germanOrEnglish("Musikerkennung unter Linux", "Music recognition on Linux"), q,
+        file->addAction(recognitionLabel(), q,
                         [this] { recognition(); });
         file->addAction(germanOrEnglish("Aufnahmeordner öffnen", "Open recording folder"), q, [this] {
             QDesktopServices::openUrl(QUrl::fromLocalFile(media->recordingsDirectory()));
@@ -671,6 +723,43 @@ class MainWindow::Impl {
         help->addAction(germanOrEnglish("Datenschutz", "Privacy"), q,
                         [] { QDesktopServices::openUrl(QUrl("https://dm0.de/datenschutz.html")); });
         mainMenu->addMenu(file);
+        auto *stationMenu = mainMenu->addMenu(germanOrEnglish("Sender", "Stations"));
+        auto *quickAction = stationMenu->addAction(
+            germanOrEnglish("Sender schnell auswählen …", "Quick station selection …"), q, [this] { quickSelection(); });
+        quickAction->setObjectName("quickStationAction");
+        quickAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_K));
+        q->addAction(quickAction);
+        stationMenu->addSeparator();
+        for (size_t i = 0; i < stationSlots.size(); ++i) {
+            auto *action = stationMenu->addAction(QString(), q, [this, i] {
+                const auto station = quickStation(int(i));
+                if (!station.id.isEmpty())
+                    media->play(station);
+            });
+#ifdef Q_OS_WIN
+            action->setShortcut(QKeySequence(QString("Ctrl+Alt+%1").arg(i + 1)));
+#else
+            action->setShortcut(QKeySequence(QString("Alt+%1").arg(i + 1)));
+#endif
+            action->setObjectName(QString("stationQuickSlot%1").arg(i + 1));
+            q->addAction(action);
+            stationSlots[i] = action;
+        }
+        auto *viewMenu = mainMenu->addMenu(germanOrEnglish("Darstellung", "View"));
+        zoomIn = viewMenu->addAction(germanOrEnglish("Schrift vergrößern", "Increase text size"), q,
+                                     [this] { changeZoom(uiZoom + 1); });
+        zoomIn->setObjectName("zoomIn");
+        zoomIn->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)});
+        zoomOut = viewMenu->addAction(germanOrEnglish("Schrift verkleinern", "Decrease text size"), q,
+                                      [this] { changeZoom(uiZoom - 1); });
+        zoomOut->setObjectName("zoomOut");
+        zoomOut->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Minus));
+        zoomReset = viewMenu->addAction(germanOrEnglish("Schriftgröße zurücksetzen", "Reset text size"), q,
+                                        [this] { changeZoom(0); });
+        zoomReset->setObjectName("zoomReset");
+        zoomReset->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
+        for (auto *action : {zoomIn, zoomOut, zoomReset})
+            q->addAction(action);
         mainMenu->addMenu(help);
         q->menuBar()->hide();
         q->statusBar()->hide();
@@ -703,9 +792,11 @@ class MainWindow::Impl {
         });
         QObject::connect(period, qOverload<int>(&QComboBox::currentIndexChanged), q, [this](int index) {
             historyDates->setVisible(index == 4);
+            historyView->setMinimumHeight(index == 4 ? 42 : 90);
             history();
         });
         QObject::connect(store, &LibraryStore::libraryChanged, q, [this] { library(); });
+        QObject::connect(store, &LibraryStore::settingsChanged, q, [this] { refreshQuickSlots(); });
         QObject::connect(store, &LibraryStore::historyChanged, q, [this](const QString &addedID) { history(addedID); });
         QObject::connect(store, &LibraryStore::bookmarksChanged, q, [this] { bookmarks(); });
         QObject::connect(media, &MediaEngine::snapshotChanged, q,
@@ -765,15 +856,6 @@ class MainWindow::Impl {
                  [this] { themes->setCurrentIndex((themeIDs.indexOf(theme) + 1) % themeIDs.size()); });
         shortcut("Ctrl+M", [this] { miniPlayer(); });
         shortcut("F11", [this] { fullScreen(); });
-        for (int i = 0; i < 5; ++i)
-            shortcut(QString("Alt+%1").arg(i + 1), [this, i] {
-                auto ids = store->settings()["quickSlots"].toArray();
-                if (i < ids.size()) {
-                    auto s = store->station(ids[i].toString());
-                    if (!s.id.isEmpty())
-                        media->play(s);
-                }
-            });
         animation.setInterval(40);
         QObject::connect(&animation, &QTimer::timeout, q, [this] {
             if (!framePending)
@@ -897,8 +979,126 @@ class MainWindow::Impl {
         historyStation->setCurrentIndex(std::max(0, historyStation->findData(sid)));
         updating = false;
         refreshMiniStations();
+        refreshQuickSlots();
         stations();
         history();
+    }
+    Station quickStation(int slot) const {
+        const auto ids = store->settings()["quickSlots"].toArray();
+        const auto station = slot < ids.size() ? store->station(ids.at(slot).toString()) : Station{};
+        return station.enabled ? station : Station{};
+    }
+    void refreshQuickSlots() {
+        for (size_t i = 0; i < stationSlots.size(); ++i) {
+            const auto station = quickStation(int(i));
+            const bool available = !station.id.isEmpty();
+            auto *action = stationSlots[i];
+            auto caption = available ? station.name : germanOrEnglish("Nicht verfügbar", "Unavailable");
+            caption.replace('&', "&&");
+            action->setText(QString("%1: %2").arg(i + 1).arg(caption));
+            action->setEnabled(available);
+        }
+    }
+    void quickSelection() {
+        enum Scope { All, Favorites, Ungrouped, Group };
+        QDialog dialog(q);
+        dialog.setObjectName("quickStationSelection");
+        dialog.setWindowTitle(germanOrEnglish("Sender schnell auswählen", "Quick station selection"));
+        dialog.resize(460, 415);
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *query = new QLineEdit;
+        query->setObjectName("quickStationSearch");
+        query->setAccessibleName(germanOrEnglish("Eigene Sender durchsuchen", "Search saved stations"));
+        query->setPlaceholderText(query->accessibleName());
+        layout->addWidget(query);
+        auto *scope = new QComboBox;
+        scope->setObjectName("quickStationScope");
+        scope->setAccessibleName(germanOrEnglish("Senderauswahl", "Station scope"));
+        scope->addItem(germanOrEnglish("Alle Sender", "All stations"), All);
+        scope->addItem(germanOrEnglish("Favoriten", "Favorites"), Favorites);
+        scope->addItem(germanOrEnglish("Ohne Gruppe", "Ungrouped"), Ungrouped);
+        QSet<QString> assigned;
+        QHash<QString, QSet<QString>> members;
+        for (const auto &group : store->groups()) {
+            scope->addItem(group.name, Group);
+            scope->setItemData(scope->count() - 1, group.id, Qt::UserRole + 1);
+            const QSet<QString> ids(group.stationIDs.cbegin(), group.stationIDs.cend());
+            members.insert(group.id, ids);
+            assigned.unite(ids);
+        }
+        layout->addWidget(scope);
+        auto *list = new QListWidget;
+        list->setObjectName("quickStationList");
+        list->setAccessibleName(germanOrEnglish("Passende Sender", "Matching stations"));
+        list->setTextElideMode(Qt::ElideRight);
+        layout->addWidget(list, 1);
+        auto *empty = new QLabel(germanOrEnglish("Keine passenden Sender.", "No matching stations."));
+        layout->addWidget(empty);
+        auto *hint = new QLabel(germanOrEnglish(
+            "Suchen und Eingabetaste drücken. Mit Tab zur Liste und mit den Pfeiltasten zum Sender wechseln.",
+            "Search and press Enter. Use Tab to move to the list and the arrow keys to select a station."));
+        hint->setWordWrap(true);
+        layout->addWidget(hint);
+        auto *buttons = dialogButtons(QDialogButtonBox::Cancel);
+        auto *listen = buttons->addButton(germanOrEnglish("Sender wiedergeben", "Play station"), QDialogButtonBox::AcceptRole);
+        listen->setObjectName("quickStationPlay");
+        listen->setDefault(true);
+        layout->addWidget(buttons);
+        const auto refresh = [&] {
+            const auto selection = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString() : QString();
+            list->clear();
+            static const QRegularExpression spaces(QStringLiteral("\\s+"), QRegularExpression::UseUnicodePropertiesOption);
+            const auto terms = stationSearchKey(query->text()).split(spaces, Qt::SkipEmptyParts);
+            const auto selectedScope = scope->currentData().toInt();
+            const auto groupMembers = members.value(scope->currentData(Qt::UserRole + 1).toString());
+            QListWidgetItem *previous = nullptr;
+            for (const auto &station : store->stations()) {
+                if (!station.enabled || (selectedScope == Favorites && !station.favorite) ||
+                    (selectedScope == Ungrouped && assigned.contains(station.id)) ||
+                    (selectedScope == Group && !groupMembers.contains(station.id)))
+                    continue;
+                const auto key = stationSearchKey(station.name + '\n' + station.url);
+                if (!std::all_of(terms.cbegin(), terms.cend(), [&](const QString &term) { return key.contains(term); }))
+                    continue;
+                auto *item = new QListWidgetItem(station.name, list);
+                item->setData(Qt::UserRole, station.id);
+                item->setToolTip("<qt>" + station.name.toHtmlEscaped() + "</qt>");
+                if (station.id == selection)
+                    previous = item;
+            }
+            list->setCurrentItem(previous ? previous : list->item(0));
+            empty->setVisible(list->count() == 0);
+            listen->setEnabled(list->currentItem());
+        };
+        Station choice;
+        const auto playChoice = [&] {
+            if (const auto *item = list->currentItem()) {
+                choice = store->station(item->data(Qt::UserRole).toString());
+                if (choice.enabled && !choice.id.isEmpty())
+                    dialog.accept();
+            }
+        };
+        QObject::connect(query, &QLineEdit::textChanged, &dialog, refresh);
+        QObject::connect(scope, &QComboBox::currentIndexChanged, &dialog, refresh);
+        QObject::connect(list, &QListWidget::itemActivated, &dialog, playChoice);
+        QObject::connect(list, &QListWidget::currentItemChanged, &dialog,
+                         [listen](QListWidgetItem *current) { listen->setEnabled(current); });
+        QObject::connect(query, &QLineEdit::returnPressed, &dialog, playChoice);
+        QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, playChoice);
+        QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        refresh();
+        query->setFocus();
+        if (dialog.exec() == QDialog::Accepted)
+            media->play(choice);
+    }
+    void changeZoom(int nextZoom) {
+        nextZoom = std::clamp(nextZoom, minimumZoom, maximumZoom);
+        if (uiZoom == nextZoom)
+            return;
+        uiZoom = nextZoom;
+        applyTheme(theme);
+        if (!store->saveSettings({{"uiZoom", uiZoom}}))
+            error(store->lastError());
     }
     void stations() {
         QString id = selectedID(stationView);
@@ -1200,7 +1400,8 @@ class MainWindow::Impl {
                 "QLineEdit:focus,QComboBox:focus,QSpinBox:focus,QDoubleSpinBox:focus,QDateEdit:focus{border-color:%6;} "
                 "QPushButton,QToolButton{background:%2;color:%4;border:1px solid %8;border-radius:5px;padding:5px 8px;} "
                 "QPushButton:hover,QToolButton:hover{background:%9;border-color:%5;} QPushButton:pressed{background:%3;} QPushButton:disabled{color:%5;} "
-                "QPushButton[consoleButton=\"true\"]{background:transparent;border:0;border-radius:4px;padding:0 3px;} "
+                "QPushButton[consoleButton=\"true\"]{background:transparent;border:1px solid transparent;border-radius:4px;padding:0 2px;} "
+                "QPushButton[consoleButton=\"true\"]:focus,QPushButton:focus,QToolButton:focus{border-color:%6;} "
                 "QPushButton[consoleButton=\"true\"]:hover{background:%9;} QPushButton::menu-indicator{image:none;width:0;} "
                 "QHeaderView::section{background:%2;color:%5;border:none;padding:7px;text-align:left;} "
                 "QMenu{background:%2;color:%4;border:1px solid %8;padding:5px;} QMenu::item{padding:6px 16px;} QMenu::item:selected{background:%9;} "
@@ -1229,15 +1430,24 @@ class MainWindow::Impl {
         if (id == "retro")
             css +=
                 "QWidget#historyActionsBar{background:#EEE3C7;} QWidget#historyPanel QLabel{color:#5C4A38;} QWidget#historyPanel QLineEdit,QWidget#historyPanel QComboBox{background:#E3D7BC;color:#2A2018;}";
+        static const QRegularExpression pixelFontSize(QStringLiteral("font-size:(\\d+)px"));
+        QString scaledCss;
+        qsizetype start = 0;
+        for (const auto &match : pixelFontSize.globalMatch(css)) {
+            scaledCss += css.mid(start, match.capturedStart(1) - start);
+            scaledCss += QString::number(qRound(match.captured(1).toInt() * fontScale()));
+            start = match.capturedEnd(1);
+        }
+        css = scaledCss + css.mid(start);
         for (auto *surface : {headerSurface, stationSurface, historySurface, footerSurface}) {
             surface->theme = id;
             surface->update();
         }
-        headerSurface->setFixedHeight(id == "stack" || id == "retro" ? 52 : 38);
         footerSurface->setMinimumHeight(66);
-        stationDelegate->theme = id;
-        historyDelegate->theme = id;
-        bookmarkDelegate->theme = id;
+        for (auto *delegate : {stationDelegate, historyDelegate, bookmarkDelegate}) {
+            delegate->theme = id;
+            delegate->fontScale = fontScale();
+        }
         for (auto it = iconButtons.cbegin(); it != iconButtons.cend(); ++it) {
             const QColor ink = headerSurface->isAncestorOf(it.key()) && id == "stack"    ? QColor("#2A1E05")
                                : historySurface->isAncestorOf(it.key()) && id == "retro" ? QColor("#6B5432")
@@ -1245,11 +1455,10 @@ class MainWindow::Impl {
             it.key()->setIcon(Console::icon(it.value(), ink));
             if (auto *action = dynamic_cast<Console::ActionButton *>(it.key())) {
                 action->ink = ink;
+                action->fontScale = fontScale();
                 action->update();
             }
         }
-        for (auto *bar : adaptiveBars)
-            bar->setInk(id == "retro" ? QColor("#6B5432") : c.muted);
         const bool knob = id == "stack" || id == "retro";
         volume->setVisible(!knob);
         volumeKnob->setVisible(knob);
@@ -1261,8 +1470,13 @@ class MainWindow::Impl {
                                                             : germanOrEnglish("Verlauf", "History"));
         columns->setStyleSheet(QString("Mucke--Console--Columns{background:%1;}").arg(c.divider.name()));
         q->setStyleSheet(css);
+        for (auto *bar : adaptiveBars)
+            bar->setInk(id == "retro" ? QColor("#6B5432") : c.muted);
+        headerSurface->setFixedHeight(std::max(id == "stack" || id == "retro" ? 52 : 38,
+                                               headerSurface->layout()->sizeHint().height() + 2));
         if (tabs->currentIndex() == 0 && id != "schlicht")
             historyHeading->setText(historyHeading->text().toUpper());
+        historyHeading->setToolTip(historyHeading->text());
         for (auto *edit : {search, historySearch}) {
             if (edit->actions().isEmpty())
                 edit->addAction(Console::icon(Symbol::Search, c.muted, 14), QLineEdit::LeadingPosition);
@@ -1289,6 +1503,10 @@ class MainWindow::Impl {
         updating = true;
         themes->setCurrentIndex(themeIDs.indexOf(id));
         updating = false;
+        zoomIn->setEnabled(uiZoom < maximumZoom);
+        zoomOut->setEnabled(uiZoom > minimumZoom);
+        zoomReset->setEnabled(uiZoom != 0);
+        stationView->resizeRowsToContents();
         stationView->viewport()->update();
         historyView->viewport()->update();
         bookmarkView->viewport()->update();
@@ -1773,10 +1991,8 @@ class MainWindow::Impl {
         menu.exec(position);
     }
     void recognition() {
-        QString details = germanOrEnglish("ShazamKit steht unter Linux nicht zur Verfügung. Live-Erkennung ist hier "
-                               "nicht verfügbar. Importierte Erkennungsdaten bleiben erhalten.",
-                               "ShazamKit is not available on Linux. Live recognition is unavailable here. "
-                               "Imported recognition data is retained.");
+        QString details = germanOrEnglish("ShazamKit steht hier nicht zur Verfügung. Importierte Erkennungsdaten bleiben erhalten.",
+                                          "ShazamKit is unavailable here. Imported recognition data is retained.");
         for (auto t : store->bookmarks())
             if (t.id == selectedID(bookmarkView) && !t.recognition.is_null())
                 details += "\n\n" + QString::fromStdString(t.recognition.dump(2));
@@ -1986,7 +2202,7 @@ class MainWindow::Impl {
         language->addItem("English", "en");
         language->setCurrentIndex(std::max(0, language->findData(original["language"].toString("system"))));
         form->addRow(germanOrEnglish("Sprache (nach Neustart)", "Language (after restart)"), language);
-        auto *updateChecks = new QCheckBox(germanOrEnglish("Beim Start auf GitHub nach Updates suchen", "Check GitHub for updates on startup"));
+        auto *updateChecks = new QCheckBox(germanOrEnglish("Beim Start nach Updates suchen", "Check for updates on startup"));
         updateChecks->setObjectName("updateChecks");
         updateChecks->setChecked(original["updateChecks"].toBool(false));
         form->addRow(updateChecks);
@@ -2237,12 +2453,13 @@ class MainWindow::Impl {
         miniStations->setCurrentIndex(
             std::max(0, miniStations->findData(state.stationID.isEmpty() ? selected : state.stationID)));
     }
-    void miniPlayer() {
+    void miniPlayer(bool present = true) {
         if (!mini) {
             mini = new QDialog(q, Qt::Window | (store->settings()["miniAlwaysOnTop"].toBool(false)
                                                     ? Qt::WindowStaysOnTopHint
                                                     : Qt::WindowFlags()));
             mini->setObjectName("miniPlayer");
+            mini->addActions({zoomIn, zoomOut, zoomReset});
             mini->setWindowTitle("Mucke, Baby! · Mini");
             mini->resize(420, 240);
             mini->setMinimumWidth(360);
@@ -2368,16 +2585,18 @@ class MainWindow::Impl {
             miniRecord->setObjectName("miniRecord");
             miniRecord->setProperty("consoleButton", true);
             recordingRow->addStretch();
-            iconButton(Symbol::Recognition, germanOrEnglish("Musikerkennung unter Linux", "Music recognition on Linux"),
+            iconButton(Symbol::Recognition, recognitionLabel(),
                        recordingRow, [this] { recognition(); });
             mini->setStyleSheet(q->styleSheet());
             applyTheme(theme);
         }
         snapshot(state);
-        mini->show();
-        mini->raise();
+        if (present) {
+            mini->show();
+            mini->raise();
+        }
     }
-    void fullScreen() {
+    void fullScreen(bool present = true) {
         if (!full) {
             full = new QDialog(q, Qt::Window);
             fullActivity = new ActivityObserver(full);
@@ -2386,6 +2605,7 @@ class MainWindow::Impl {
             };
             full->installEventFilter(fullActivity);
             full->setObjectName("fullscreenVisualizer");
+            full->addActions({zoomIn, zoomOut, zoomReset});
             full->setWindowTitle("Mucke, Baby! · Visualizer");
             auto *layout = new QVBoxLayout(full);
             auto *label = new QLabel;
@@ -2418,18 +2638,52 @@ class MainWindow::Impl {
             full->setStyleSheet(q->styleSheet());
         }
         fullVisual->theme = theme;
-        full->showFullScreen();
+        if (present)
+            full->showFullScreen();
     }
-    void capture(QString directory) {
+    bool capture(QString directory) {
         QScopedValueRollback<bool> guard(capturing, true);
+        QSignalBlocker blockStore(store), blockMedia(media);
         geometrySaveTimer.stop();
-        QDir().mkpath(directory);
+        if (!QDir().mkpath(directory))
+            return false;
+        const bool matrix = qEnvironmentVariableIntValue("MUCKE_SHOT_MATRIX") == 1;
+        const bool extraCases = matrix && qEnvironmentVariableIntValue("MUCKE_SHOT_EXTRA") == 1;
+        const bool previousHistory = columns->hasHistory();
+        if (matrix)
+            columns->showHistory(true);
+        const auto previousTab = tabs->currentIndex();
+        tabs->setCurrentIndex(0);
         const QString previous = theme;
         const QSize previousSize = q->size();
         const QPalette previousPalette = QApplication::palette();
         const int explicitWidth = qEnvironmentVariableIntValue("MUCKE_SHOT_W");
         const QList<int> widths = explicitWidth > 0 ? QList<int>{explicitWidth} : QList<int>{940, 660};
+        const int explicitHeight = qEnvironmentVariableIntValue("MUCKE_SHOT_H");
+        const QString fixtureStation = "Radio Example · Jazz";
+        const QString fixtureTitle = "Example Artist – Afternoon Session";
+        if (matrix) {
+            miniPlayer(false);
+            fullScreen(false);
+            for (auto *dialog : {mini, full})
+                dialog->setAttribute(Qt::WA_ShowWithoutActivating);
+            miniStations->clear();
+            miniStations->addItem(fixtureStation);
+            miniTitle->setText(fixtureTitle);
+            miniStatus->setText(germanOrEnglish("Wiedergabe", "Playing"));
+            miniBufferControls->hide();
+            full->findChild<QLabel *>("fullTitle")->setText(fixtureTitle + '\n' + fixtureStation);
+        }
         // Screenshots zeigen ausschließlich flüchtige Beispieldaten, niemals persönliche Sender oder Titel.
+        for (auto *filter : {group, historyStation}) {
+            const QSignalBlocker block(filter);
+            filter->clear();
+            filter->addItem(germanOrEnglish("Alle Sender", "All stations"));
+        }
+        for (auto *edit : {search, historySearch}) {
+            const QSignalBlocker block(edit);
+            edit->clear();
+        }
         for (auto *model : {stationModel, historyModel, bookmarkModel, recordingModel})
             model->removeRows(0, model->rowCount());
         const QStringList exampleStations = {
@@ -2443,7 +2697,7 @@ class MainWindow::Impl {
             item->setData(i == 0, Console::FavoriteRole);
             item->setData(i == 0, Console::ActiveRole);
             if (i == 0)
-                item->setData("Example Artist – Afternoon Session", Console::SubtitleRole);
+                item->setData(fixtureTitle, Console::SubtitleRole);
         }
         const QStringList titles = {"Example Artist – Afternoon Session",
                                     "The Ensemble – A Quiet Place (Live Session)",
@@ -2463,15 +2717,42 @@ class MainWindow::Impl {
         stationCount->setText(germanOrEnglish("15 von 15 Sendern", "15 of 15 stations"));
         historyCount->setText(germanOrEnglish("8 von 8 Titeln", "8 of 8 tracks"));
         stationView->resizeRowsToContents();
-        now->setText("Example Artist – Afternoon Session");
-        artist->setText("Radio Example · Jazz");
+        now->setText(fixtureTitle);
+        artist->setText(fixtureStation);
         status->hide();
         recordStatus->clear();
         bufferControls->hide();
         QStringList captures = themeIDs;
+        if (matrix)
+            captures.removeAll("schlicht");
         captures.prepend("schlicht-dark");
         captures.prepend("schlicht-light");
         configureTrackColumns(historyView);
+        QJsonArray images;
+        bool success = true;
+        const auto grab = [&](QWidget *widget, const QString &id, const QString &view) {
+            QApplication::processEvents();
+            const auto pixmap = widget->grab();
+            const auto file = id + "-" + view + ".png";
+            const bool saved = pixmap.save(QDir(directory).filePath(file));
+            success = success && saved;
+            if (!matrix || !saved)
+                return;
+            const auto *screen = widget->screen();
+            images.append(QJsonObject{
+                {"file", file}, {"theme", id}, {"view", view},
+                {"width", widget->width()}, {"height", widget->height()},
+                {"pixelWidth", pixmap.width()}, {"pixelHeight", pixmap.height()},
+                {"devicePixelRatio", pixmap.devicePixelRatio()},
+                {"logicalDpi", screen->logicalDotsPerInch()},
+                {"stationWidth", columns->findChild<QWidget *>("stationPanel")->width()},
+                {"stageWidth", visual->isVisible() ? visual->width() : 0},
+                {"historyWidth", columns->hasHistory() ? historySurface->width() : 0},
+                {"historyVisible", columns->hasHistory()},
+                {"bodyFamily", QFontInfo(historyView->font()).family()},
+                {"titleFamily", QFontInfo(q->findChild<QLabel *>("brand")->font()).family()}
+            });
+        };
         for (const auto &id : captures) {
             QApplication::setPalette(previousPalette);
             if (id.startsWith("schlicht-")) {
@@ -2481,13 +2762,58 @@ class MainWindow::Impl {
                 QApplication::setPalette(palette);
             }
             applyTheme(id.startsWith("schlicht-") ? "schlicht" : id);
-            for (int width : widths) {
-                q->resize(width, 620);
-                QApplication::processEvents();
-                q->grab().save(directory + "/" + id + "-" + QString::number(width) + ".png");
+            play->setText(germanOrEnglish("Stopp", "Stop"));
+            play->setIcon(Console::icon(Symbol::Stop,
+                                        theme == "stack" ? QColor("#1A1203") : colors(theme).accent, 12));
+            if (matrix) {
+                miniPlay->setText(play->text());
+                miniPlay->setIcon(play->icon());
+                visual->setCaptureFrame(true);
+                fullVisual->setCaptureFrame(true);
+                q->resize(940, 620);
+                grab(q, id, "normal");
+                q->resize(620, 420);
+                grab(q, id, "narrow");
+                mini->resize(420, 240);
+                mini->show();
+                grab(mini, id, "mini");
+                mini->hide();
+                full->showFullScreen();
+                grab(full, id, "fullscreen");
+                full->hide();
+                if (extraCases) {
+                    for (int width : {779, 780, 1920}) {
+                        q->resize(width, 420);
+                        grab(q, id, QString::number(width));
+                    }
+                    columns->showHistory(false);
+                    q->resize(780, 420);
+                    grab(q, id, "history-hidden");
+                    columns->showHistory(true);
+                }
+            } else {
+                for (int width : widths) {
+                    q->resize(width, explicitHeight >= 420 ? explicitHeight : 620);
+                    grab(q, id, QString::number(width));
+                }
             }
         }
+        if (matrix) {
+            visual->setCaptureFrame(false);
+            fullVisual->setCaptureFrame(false);
+            QSaveFile manifest(QDir(directory).filePath("manifest.json"));
+            const QJsonObject metadata{
+                {"applicationVersion", MUCKE_VERSION}, {"language", QLocale().name()},
+                {"uiZoom", uiZoom}, {"images", images}
+            };
+            const auto bytes = QJsonDocument(metadata).toJson();
+            const bool saved = manifest.open(QIODevice::WriteOnly) && manifest.write(bytes) == bytes.size() &&
+                               manifest.commit();
+            success = success && saved;
+        }
         QApplication::setPalette(previousPalette);
+        tabs->setCurrentIndex(previousTab);
+        columns->showHistory(previousHistory);
         applyTheme(previous);
         q->resize(previousSize);
         library();
@@ -2495,6 +2821,7 @@ class MainWindow::Impl {
         bookmarks();
         recordings();
         snapshot(media->snapshot());
+        return success;
     }
 };
 MainWindow::MainWindow(LibraryStore *s, CatalogService *c, MediaEngine *m, QWidget *parent)
@@ -2503,5 +2830,5 @@ MainWindow::~MainWindow() { d->saveWindowGeometry(); }
 void MainWindow::showMiniPlayer() { d->miniPlayer(); }
 void MainWindow::showVisualizer() { d->fullScreen(); }
 void MainWindow::applyTheme(QString id) { d->applyTheme(id); }
-void MainWindow::captureScreenshots(QString directory) { d->capture(directory); }
+bool MainWindow::captureScreenshots(QString directory) { return d->capture(directory); }
 } // namespace Mucke

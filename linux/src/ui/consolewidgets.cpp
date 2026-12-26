@@ -9,6 +9,7 @@ QColor alpha(QColor color, double value) {
     color.setAlphaF(value);
     return color;
 }
+constexpr double radiansPerDegree = 0.017453292519943295;
 constexpr int midiLanes = 24, midiRows = 140;
 // Wie auf macOS: zwölf logarithmische Bänder, je zwei Spuren und eine gemeinsame Peak-Normierung.
 QVector<float> midiTargets(const QVector<float> &spectrum, float rms) {
@@ -85,7 +86,7 @@ QPainterPath sector(QPointF center, double radius, double first = 30, double las
 }
 QPainterPath sectorBand(QPointF center, double radius) {
     const auto point = [&](double angle, double r) {
-        return center + QPointF(std::cos(angle * M_PI / 180) * r, -std::sin(angle * M_PI / 180) * r);
+        return center + QPointF(std::cos(angle * radiansPerDegree) * r, -std::sin(angle * radiansPerDegree) * r);
     };
     QPainterPath path;
     path.moveTo(point(30, radius));
@@ -96,9 +97,39 @@ QPainterPath sectorBand(QPointF center, double radius) {
     path.closeSubpath();
     return path;
 }
+#ifdef Q_OS_WIN
+QString installedFamily(const QStringList &candidates, QFontDatabase::SystemFont fallback) {
+    for (const auto &candidate : candidates)
+        if (QFontDatabase::hasFamily(candidate))
+            return candidate;
+    return QFontDatabase::systemFont(fallback).family();
+}
+#endif
+const QString &monoFamily() {
+#ifdef Q_OS_WIN
+    static const QString family = installedFamily({"Consolas", "Cascadia Mono", "Courier New"}, QFontDatabase::FixedFont);
+#else
+    static const QString family = "DejaVu Sans Mono";
+#endif
+    return family;
+}
+const QString &sansFamily() {
+#ifdef Q_OS_WIN
+    static const QString family = installedFamily({"Segoe UI", "Arial"}, QFontDatabase::GeneralFont);
+#else
+    static const QString family = "DejaVu Sans";
+#endif
+    return family;
+}
 } // namespace
 Colors colors(const QString &id) {
-    const QString sans = "DejaVu Sans", serif = "DejaVu Serif", mono = "DejaVu Sans Mono";
+    const auto &sans = sansFamily();
+    const auto &mono = monoFamily();
+#ifdef Q_OS_WIN
+    static const QString serif = installedFamily({"Georgia", "Cambria", "Times New Roman"}, QFontDatabase::GeneralFont);
+#else
+    static const QString serif = "DejaVu Serif";
+#endif
     if (id == "acid")
         return {"#1A1B1E", "#121315", "#0E0F11", "#E8EBE9", "#8A8F94",
                 "#39FF14", "#00E5FF", "#2A2C2F", mono,      mono};
@@ -365,9 +396,15 @@ void ActionButton::paintEvent(QPaintEvent *) {
                  isEnabled() ? QIcon::Normal : QIcon::Disabled);
     p.setPen(isEnabled() ? ink : alpha(ink, .5));
     auto labelFont = font();
-    labelFont.setPixelSize(9);
+    labelFont.setPixelSize(qRound(9 * fontScale));
     p.setFont(labelFont);
-    p.drawText(QRect(0, 22, width(), 15), Qt::AlignCenter, text());
+    p.drawText(QRect(2, 20, width() - 4, height() - 20), Qt::AlignCenter,
+               p.fontMetrics().elidedText(text(), Qt::ElideRight, width() - 4));
+    if (hasFocus()) {
+        p.setPen(QPen(ink, 1, Qt::DotLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(rect().adjusted(1, 1, -2, -2), 4, 4);
+    }
 }
 ScrollingTitle::ScrollingTitle(QWidget *parent) : QScrollArea(parent) {
     timer.setInterval(33);
@@ -500,16 +537,16 @@ void Columns::showHistory(bool visible) {
 ItemDelegate::ItemDelegate(Kind kind, QObject *parent) : QStyledItemDelegate(parent), kind(kind) {}
 QSize ItemDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const {
     if (kind == Kind::Station)
-        return {100, index.data(SubtitleRole).toString().isEmpty() ? 33 : 49};
+        return {100, qRound((index.data(SubtitleRole).toString().isEmpty() ? 33 : 49) * fontScale)};
     const auto c = colors(theme);
-    QFontMetrics metrics(consoleFont(c.font, theme == "fanzine" ? 13 : 12));
+    QFontMetrics metrics(consoleFont(c.font, qRound((theme == "fanzine" ? 13 : 12) * fontScale)));
     const QString title = index.siblingAtColumn(1).data().toString();
     const auto *view = qobject_cast<const QTableView *>(parent());
     const int width = std::max(80, (view ? view->viewport()->width() : option.rect.width()) - 28);
     const int lines =
         std::clamp(metrics.boundingRect(QRect(0, 0, width, 200), Qt::TextWordWrap, title).height(),
                    metrics.height(), metrics.height() * 3);
-    return {100, lines + 45};
+    return {100, lines + qRound(45 * fontScale)};
 }
 void ItemDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const {
     if (index.column() != 0)
@@ -519,6 +556,7 @@ void ItemDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const 
     p->setRenderHint(QPainter::Antialiasing);
     const auto c = colors(theme);
     const QRect r = option.rect;
+    const auto px = [this](int value) { return qRound(value * fontScale); };
     const bool active = index.data(ActiveRole).toBool(), selected = option.state & QStyle::State_Selected;
     if (selected && kind == Kind::Track && theme == "midi") {
         p->fillRect(r, alpha(c.accent, .20));
@@ -535,11 +573,11 @@ void ItemDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const 
     if (kind == Kind::Station) {
         const int x = r.left() + 12;
         const QString subtitle = index.data(SubtitleRole).toString();
-        const int center = r.top() + (subtitle.isEmpty() ? r.height() / 2 : 16);
+        const int center = r.top() + (subtitle.isEmpty() ? r.height() / 2 : px(16));
         if (theme == "retro" || theme == "stack") {
             p->setPen(active ? c.accent : alpha(c.muted, .6));
-            p->setFont(consoleFont(c.font, 10));
-            p->drawText(QRect(x - 3, center - 8, 22, 16), Qt::AlignRight,
+            p->setFont(consoleFont(c.font, px(10)));
+            p->drawText(QRect(x - 3, center - px(8), 22, px(16)), Qt::AlignRight,
                         QString::number(index.row() + 1) + ".");
         } else {
             p->setPen(Qt::NoPen);
@@ -548,39 +586,44 @@ void ItemDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const 
                            theme == "acid" || theme == "midi" ? 4 : 2.5);
         }
         p->setPen(ink);
-        p->setFont(consoleFont(c.font, theme == "fanzine" ? 13 : 12,
+        p->setFont(consoleFont(c.font, px(theme == "fanzine" ? 13 : 12),
                                active              ? QFont::DemiBold
                                : theme == "danish" ? QFont::Light
                                                    : QFont::Normal));
         const QString name = (theme == "midi" ? ">>> " : QString()) + index.data().toString();
-        p->drawText(QRect(x + 22, center - 9, r.width() - 65, 18), Qt::AlignVCenter,
+        p->drawText(QRect(x + 22, center - px(9), r.width() - 65, px(18)), Qt::AlignVCenter,
                     p->fontMetrics().elidedText(name, Qt::ElideRight, r.width() - 65));
         if (!subtitle.isEmpty()) {
-            p->setFont(consoleFont(c.font, 10));
+            p->setFont(consoleFont(c.font, px(10)));
             p->setPen(muted);
-            p->drawText(QRect(x + 22, center + 10, r.width() - 55, 16), Qt::AlignVCenter,
+            p->drawText(QRect(x + 22, center + px(10), r.width() - 55, px(16)), Qt::AlignVCenter,
                         p->fontMetrics().elidedText(subtitle, Qt::ElideRight, r.width() - 55));
         }
         if (index.data(FavoriteRole).toBool()) {
             p->setPen(c.accent);
-            p->setFont(consoleFont(c.font, 13));
-            p->drawText(QRect(r.right() - 27, center - 10, 20, 20), Qt::AlignCenter, "★");
+            p->setFont(consoleFont(c.font, px(13)));
+            p->drawText(QRect(r.right() - 27, center - px(10), 20, px(20)), Qt::AlignCenter, "★");
         }
     } else {
-        p->setFont(consoleFont(c.font, 10));
+        p->setFont(consoleFont(c.font, px(10)));
         p->setPen(active ? c.accent : muted);
-        p->drawText(QRect(r.left() + 12, r.top() + 8, r.width() - 30, 15), Qt::AlignVCenter,
+        p->drawText(QRect(r.left() + 12, r.top() + px(8), r.width() - 30, px(15)), Qt::AlignVCenter,
                     index.data().toString());
         p->setPen(ink);
         p->setFont(
-            consoleFont(c.font, theme == "fanzine" ? 13 : 12, active ? QFont::DemiBold : QFont::Normal));
-        const QRect title(r.left() + 12, r.top() + 25, r.width() - 28, r.height() - 46);
+            consoleFont(c.font, px(theme == "fanzine" ? 13 : 12), active ? QFont::DemiBold : QFont::Normal));
+        const QRect title(r.left() + 12, r.top() + px(25), r.width() - 28, r.height() - px(46));
         p->drawText(title, Qt::TextWordWrap | Qt::AlignTop, index.siblingAtColumn(1).data().toString());
-        p->setFont(consoleFont(c.font, 10));
+        p->setFont(consoleFont(c.font, px(10)));
         p->setPen(muted);
-        p->drawText(QRect(r.left() + 12, r.bottom() - 18, r.width() - 24, 15), Qt::AlignVCenter,
+        p->drawText(QRect(r.left() + 12, r.bottom() - px(18), r.width() - 24, px(15)), Qt::AlignVCenter,
                     p->fontMetrics().elidedText(index.siblingAtColumn(2).data().toString(), Qt::ElideRight,
                                                 r.width() - 24));
+    }
+    if (option.state & QStyle::State_HasFocus) {
+        p->setPen(QPen(c.accent, 1, Qt::DotLine));
+        p->setBrush(Qt::NoBrush);
+        p->drawRect(r.adjusted(1, 1, -2, -2));
     }
     p->restore();
 }
@@ -593,9 +636,11 @@ Visualizer::Visualizer(QWidget *parent) : QWidget(parent) {
     elapsed.start();
 }
 void Visualizer::hideEvent(QHideEvent *event) {
-    noteHistory.clear();
-    noteValues.clear();
-    lastNotePush = -1;
+    if (!captureFrame) {
+        noteHistory.clear();
+        noteValues.clear();
+        lastNotePush = -1;
+    }
     QWidget::hideEvent(event);
 }
 void Visualizer::paintMeter(QPainter &p, QRectF area, int channel, double level) {
@@ -618,12 +663,12 @@ void Visualizer::paintMeter(QPainter &p, QRectF area, int channel, double level)
     p.fillPath(sectorBand(center, radius), alpha(QColor("#FF3B30"), .35));
     p.setPen(QPen(alpha(ink, .7), 1));
     for (int i = 0; i < 11; ++i) {
-        const double angle = (150 - i * 12) * M_PI / 180;
+        const double angle = (150 - i * 12) * radiansPerDegree;
         auto point = [&](double r) { return center + QPointF(std::cos(angle) * r, -std::sin(angle) * r); };
         p.drawLine(point(radius * .8), point(radius * .94));
     }
     const QColor needle = retro ? QColor("#7A2E12") : c.accent;
-    const double angle = (150 - std::clamp(level - (channel ? .03 : 0), 0., 1.) * 120) * M_PI / 180;
+    const double angle = (150 - std::clamp(level - (channel ? .03 : 0), 0., 1.) * 120) * radiansPerDegree;
     p.setPen(QPen(needle, 2, Qt::SolidLine, Qt::RoundCap));
     p.drawLine(center, center + QPointF(std::cos(angle) * radius * .85, -std::sin(angle) * radius * .85));
     p.setPen(Qt::NoPen);
@@ -637,52 +682,12 @@ void Visualizer::paintMeter(QPainter &p, QRectF area, int channel, double level)
     p.drawText(QRectF(center.x() - radius * .3, center.y() - radius * .6, radius * .6, radius * .3),
                Qt::AlignCenter, channel ? "R" : "L");
 }
-void Visualizer::paintEvent(QPaintEvent *) {
-    if (width() < 2 || height() < 2)
-        return;
-    const auto paletteKey = QApplication::palette().cacheKey();
-    if (backgroundTheme != theme) {
-        noteHistory.clear();
-        noteValues.clear();
-        lastNotePush = -1;
-    }
-    if (backgroundSize != size() || backgroundTheme != theme || backgroundPalette != paletteKey) {
-        background = QPixmap(size());
-        QPainter b(&background);
-        paintSurface(b, rect(), theme, Surface::Stage);
-        backgroundTheme = theme;
-        backgroundSize = size();
-        backgroundPalette = paletteKey;
-    }
-    QPainter p(this);
-    p.drawPixmap(0, 0, background);
-    p.setRenderHint(QPainter::Antialiasing);
-    const auto c = colors(theme);
-    QRectF area = QRectF(rect()).adjusted(20, 20, -20, -20);
-    if (area.width() <= 0 || area.height() <= 0)
-        return;
-    const auto timestamp = elapsed.elapsed();
-    const double dt = previousFrame ? std::clamp((timestamp - previousFrame) / 1000., 0., .1) : .04;
-    previousFrame = timestamp;
+void Visualizer::advanceFrame(qint64 timestamp, double dt) {
     const double target = std::clamp(std::sqrt(std::max(0., double(rms))), 0., 1.);
     if (wave.isEmpty() && spectrum.isEmpty() && rms <= 0)
         meterLevel = 0;
     meterLevel += (target - meterLevel) * (1 - std::exp(-(target > meterLevel ? 38. : 8.) * dt));
-    if (theme == "retro" || theme == "stack") {
-        const bool stacked = area.width() < area.height() * 1.8;
-        const double gap = 8;
-        for (int channel = 0; channel < 2; ++channel) {
-            QRectF cell = area;
-            if (stacked) {
-                cell.setHeight((area.height() - gap) / 2);
-                cell.moveTop(area.top() + channel * (cell.height() + gap));
-            } else {
-                cell.setWidth((area.width() - 14) / 2);
-                cell.moveLeft(area.left() + channel * (cell.width() + 14));
-            }
-            paintMeter(p, cell, channel, meterLevel);
-        }
-    } else if (theme == "midi") {
+    if (theme == "midi") {
         const auto targets = midiTargets(spectrum, rms);
         if (spectrum.isEmpty()) {
             noteHistory.clear();
@@ -701,6 +706,83 @@ void Visualizer::paintEvent(QPaintEvent *) {
                 lastNotePush = timestamp;
             }
         }
+    }
+}
+void Visualizer::setCaptureFrame(bool enabled) {
+    captureFrame = enabled;
+    wave.clear();
+    spectrum.clear();
+    rms = 0;
+    meterLevel = 0;
+    noteHistory.clear();
+    noteValues.clear();
+    lastNotePush = -1;
+    previousFrame = 0;
+    if (!enabled)
+        return;
+    // Festes Eingabemuster für Bildvergleiche, ohne Stream und unabhängig vom Paint-Timing.
+    wave.resize(512);
+    spectrum.resize(256);
+    for (int frame = 0; frame < 36; ++frame) {
+        const double phase = frame * .17;
+        for (int i = 0; i < wave.size(); ++i)
+            wave[i] = float(.38 * std::sin(i * .15 + phase) + .21 * std::sin(i * .37 - phase));
+        for (int i = 0; i < spectrum.size(); ++i) {
+            const double bin = std::log2(i + 1.);
+            spectrum[i] = float(.08 + .32 * std::pow(std::cos(bin + phase), 4.) / (1. + bin * .06));
+        }
+        rms = float(.19 + .08 * std::sin(phase));
+        advanceFrame(frame * 50, .05);
+    }
+}
+void Visualizer::paintEvent(QPaintEvent *) {
+    if (width() < 2 || height() < 2)
+        return;
+    const auto paletteKey = QApplication::palette().cacheKey();
+    if (backgroundTheme != theme && !captureFrame) {
+        noteHistory.clear();
+        noteValues.clear();
+        lastNotePush = -1;
+    }
+    const qreal dpr = devicePixelRatioF();
+    if (backgroundSize != size() || backgroundTheme != theme || backgroundPalette != paletteKey ||
+        background.devicePixelRatio() != dpr) {
+        background = QPixmap(QSize(qCeil(width() * dpr), qCeil(height() * dpr)));
+        background.setDevicePixelRatio(dpr);
+        background.fill(Qt::transparent);
+        QPainter b(&background);
+        paintSurface(b, rect(), theme, Surface::Stage);
+        backgroundTheme = theme;
+        backgroundSize = size();
+        backgroundPalette = paletteKey;
+    }
+    QPainter p(this);
+    p.drawPixmap(0, 0, background);
+    p.setRenderHint(QPainter::Antialiasing);
+    const auto c = colors(theme);
+    QRectF area = QRectF(rect()).adjusted(20, 20, -20, -20);
+    if (area.width() <= 0 || area.height() <= 0)
+        return;
+    const auto timestamp = elapsed.elapsed();
+    const double dt = previousFrame ? std::clamp((timestamp - previousFrame) / 1000., 0., .1) : .04;
+    previousFrame = timestamp;
+    if (!captureFrame)
+        advanceFrame(timestamp, dt);
+    if (theme == "retro" || theme == "stack") {
+        const bool stacked = area.width() < area.height() * 1.8;
+        const double gap = 8;
+        for (int channel = 0; channel < 2; ++channel) {
+            QRectF cell = area;
+            if (stacked) {
+                cell.setHeight((area.height() - gap) / 2);
+                cell.moveTop(area.top() + channel * (cell.height() + gap));
+            } else {
+                cell.setWidth((area.width() - 14) / 2);
+                cell.moveLeft(area.left() + channel * (cell.width() + 14));
+            }
+            paintMeter(p, cell, channel, meterLevel);
+        }
+    } else if (theme == "midi") {
         QRectF history = area;
         history.setHeight(std::max(0., area.height() - 40));
         const double lane = area.width() / midiLanes, row = history.height() / midiRows;
@@ -777,7 +859,7 @@ void Visualizer::paintEvent(QPaintEvent *) {
         p.setPen(QPen(QBrush(gradient), theme == "fanzine" ? 1.5 : 2));
         p.drawPath(trace);
         p.setPen(alpha(first, .45));
-        p.setFont(consoleFont("DejaVu Sans Mono", 8, QFont::Bold));
+        p.setFont(consoleFont(monoFamily(), 8, QFont::Bold));
         p.drawText(QPointF(area.left() + 4, area.bottom() - 4), theme == "fanzine" ? "OSC" : "SCOPE");
     }
 }
@@ -843,13 +925,18 @@ void VolumeKnob::paintEvent(QPaintEvent *) {
     body.setColorAt(1, QColor("#050505"));
     p.setBrush(body);
     p.drawEllipse(center, radius * .76, radius * .76);
-    const double angle = (135 + value() * 2.7) * M_PI / 180;
+    const double angle = (135 + value() * 2.7) * radiansPerDegree;
     p.setPen(QPen(tint.lighter(140), 2, Qt::SolidLine, Qt::RoundCap));
     p.drawLine(center + QPointF(std::cos(angle) * 5, std::sin(angle) * 5),
                center + QPointF(std::cos(angle) * 12, std::sin(angle) * 12));
     p.setPen(tint);
-    p.setFont(consoleFont("DejaVu Sans", 8, QFont::DemiBold));
+    p.setFont(consoleFont(sansFamily(), 8, QFont::DemiBold));
     p.drawText(QRectF(0, 34, width(), 10), Qt::AlignCenter, "VOL");
+    if (hasFocus()) {
+        p.setPen(QPen(tint, 1, Qt::DotLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(rect().adjusted(1, 1, -2, -2), 4, 4);
+    }
 }
 void VolumeKnob::mousePressEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton) {
