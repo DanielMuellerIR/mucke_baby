@@ -313,7 +313,7 @@ class MainWindow::Impl {
         favorites->setToolTip(germanOrEnglish("Nur Favoriten", "Favorites only"));
         favorites->setAccessibleName(favorites->toolTip());
         group->setMaximumWidth(180);
-        group->setMinimumContentsLength(8);
+        group->setMinimumContentsLength(12);
         group->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         group->setAccessibleName(germanOrEnglish("Sendergruppe", "Station group"));
         filters->addWidget(group);
@@ -1412,6 +1412,7 @@ class MainWindow::Impl {
                 "QSlider[volumeControl=\"true\"]::handle:horizontal{width:24px;height:24px;margin:-8px 0;border-radius:12px;} "
                 "QSlider[volumeControl=\"true\"]::sub-page:horizontal{border-radius:4px;} "
                 "QScrollBar:vertical{width:7px;background:transparent;} QScrollBar::handle:vertical{background:%8;border-radius:3px;min-height:24px;} "
+                "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;} "
                 "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;} "
                 "QPushButton#mainPlay{font-size:11px;font-weight:600;color:%6;} "
                 "QLabel#brand{font-family:'%10';font-size:18px;font-weight:700;} QLabel#version{font-size:10px;color:%5;} "
@@ -1876,14 +1877,17 @@ class MainWindow::Impl {
             {"stations", stations},
             {"groups", QJsonArray{QJsonObject{{"id", groupID}, {"name", name}, {"stationIDs", ids}}}},
             {"bookmarks", QJsonArray{}}};
-        QTemporaryFile temporary;
-        if (!temporary.open()) {
+        // Der Import prüft die Quelle mit exklusivem Schreibschutz. Vor
+        // dem erneuten Öffnen muss die Genreliste vollständig geschlossen sein.
+        QTemporaryDir directory;
+        QSaveFile temporary(directory.filePath("genre.json"));
+        const auto bytes = QJsonDocument(exchange).toJson();
+        if (!directory.isValid() || !temporary.open(QIODevice::WriteOnly)
+            || temporary.write(bytes) != bytes.size() || !temporary.commit()) {
             error(germanOrEnglish("Temporäre Importdatei konnte nicht angelegt werden.",
                        "Could not create temporary import file."));
             return;
         }
-        temporary.write(QJsonDocument(exchange).toJson());
-        temporary.flush();
         importLibrary(temporary.fileName());
     }
     void importLibrary(QString path = {}) {
@@ -2770,9 +2774,13 @@ class MainWindow::Impl {
                 miniPlay->setIcon(play->icon());
                 visual->setCaptureFrame(true);
                 fullVisual->setCaptureFrame(true);
-                q->resize(940, 620);
+                // Windows begrenzt frei skalierbare Fenster sonst auf
+                // die Breite des aktuellen Testbildschirms.
+                const auto minimum = q->minimumSize();
+                const auto maximum = q->maximumSize();
+                q->setFixedSize(940, 620);
                 grab(q, id, "normal");
-                q->resize(620, 420);
+                q->setFixedSize(620, 420);
                 grab(q, id, "narrow");
                 mini->resize(420, 240);
                 mini->show();
@@ -2783,14 +2791,16 @@ class MainWindow::Impl {
                 full->hide();
                 if (extraCases) {
                     for (int width : {779, 780, 1920}) {
-                        q->resize(width, 420);
+                        q->setFixedSize(width, 420);
                         grab(q, id, QString::number(width));
                     }
                     columns->showHistory(false);
-                    q->resize(780, 420);
+                    q->setFixedSize(780, 420);
                     grab(q, id, "history-hidden");
                     columns->showHistory(true);
                 }
+                q->setMinimumSize(minimum);
+                q->setMaximumSize(maximum);
             } else {
                 for (int width : widths) {
                     q->resize(width, explicitHeight >= 420 ? explicitHeight : 620);

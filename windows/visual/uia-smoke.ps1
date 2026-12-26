@@ -6,16 +6,20 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
-if ($PSVersionTable.PSEdition -ne "Desktop") {
-    throw "Run this test with Windows PowerShell (powershell.exe)."
-}
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 if (-not ("MuckeVisualProbe.Session" -as [type])) {
     Add-Type -ReferencedAssemblies @(
         [System.Windows.Automation.AutomationElement].Assembly.Location
         [System.Windows.Automation.AutomationIdentifier].Assembly.Location
-        [System.ComponentModel.Win32Exception].Assembly.Location
+        if ($PSVersionTable.PSEdition -eq "Core") {
+            "System.Threading.Thread.dll"
+            "System.ComponentModel.Primitives.dll"
+            "System.Runtime.InteropServices.dll"
+            "Microsoft.Win32.Primitives.dll"
+        } else {
+            [System.ComponentModel.Win32Exception].Assembly.Location
+        }
     ) -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -38,6 +42,37 @@ namespace MuckeVisualProbe {
         [DllImport("user32.dll", SetLastError = true, ExactSpelling = true)]
         private static extern bool GetUserObjectInformationW(IntPtr handle, int index,
             out UserObjectFlags information, uint length, out uint needed);
+
+        private delegate bool EnumCallback(IntPtr hwnd, IntPtr param);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumCallback callback, IntPtr param);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern int GetWindowTextW(IntPtr hwnd, [Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder text, int limit);
+        [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int show);
+        [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+
+        // Process.MainWindowHandle kann auf einem SSH-Desktop leer bleiben.
+        public static IntPtr OwnWindow(uint processId, string caption) {
+            IntPtr result = IntPtr.Zero;
+            EnumWindows(delegate(IntPtr window, IntPtr ignored) {
+                uint pid;
+                GetWindowThreadProcessId(window, out pid);
+                if (pid != processId) return true;
+                var title = new System.Text.StringBuilder(256);
+                GetWindowTextW(window, title, title.Capacity);
+                if (title.ToString() != caption && title.ToString() != caption + " - Mucke, Baby!") return true;
+                // SSH kann das erste Anzeigen eines Fensters unterdrücken.
+                if (!IsWindowVisible(window)) ShowWindowAsync(window, 8);
+                result = window;
+                return false;
+            }, IntPtr.Zero);
+            return result;
+        }
+
+        public static bool Close(uint processId) {
+            IntPtr window = OwnWindow(processId, "Mucke, Baby!");
+            return window != IntPtr.Zero && PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+        }
 
         // A visible window station can show the launched app on the user's display.
         public static bool IsVisible() {
@@ -86,7 +121,7 @@ if ([MuckeVisualProbe.Session]::IsVisible()) {
 function Wait-ForProbe([string]$Label, [scriptblock]$Probe) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $lastUnavailable = $null
-    while ($timer.ElapsedMilliseconds -lt 6000) {
+    while ($timer.ElapsedMilliseconds -lt 12000) {
         try {
             $result = & $Probe
             if ($result) { return $result }
@@ -134,7 +169,7 @@ try {
     } | ConvertTo-Json
     [IO.File]::WriteAllText((Join-Path $data "settings.json"), $settings)
     $fixture = @'
-{"format":"mucke-baby-linux-library","formatVersion":1,"stations":[
+{"format":"mucke-baby-windows-library","formatVersion":1,"stations":[
 {"id":"c4a31e9c-50a6-4d81-9a93-04232c7c912c","name":"Jazz Fixture","url":"http://127.0.0.1:1/jazz","enabled":true},
 {"id":"d848dace-6d3e-454d-9949-0e392a7a5a17","name":"Disabled Fixture","url":"http://127.0.0.1:1/disabled","enabled":false}
 ],"groups":[],"bookmarks":[]}
@@ -153,8 +188,9 @@ try {
     $window = Wait-ForProbe "the spawned app window and its UI Automation provider" {
         $process.Refresh()
         if ($process.HasExited) { throw "The app exited with code $($process.ExitCode) before the UI test." }
-        if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
-            $element = [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+        $handle = [MuckeVisualProbe.Session]::OwnWindow($process.Id, "Mucke, Baby!")
+        if ($handle -ne [IntPtr]::Zero) {
+            $element = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
             if ($null -ne $element -and $element.Current.ProcessId -eq $process.Id) { $element }
         }
     }
@@ -173,15 +209,12 @@ try {
 
     $open = [MuckeVisualProbe.Invocation]::new(
         (Require-Pattern $quickButton ([System.Windows.Automation.InvokePattern]::Pattern)))
-    $desktop = [System.Windows.Automation.AutomationElement]::RootElement
-    $windowType = [System.Windows.Automation.ControlType]::Window
-    $children = [System.Windows.Automation.TreeScope]::Children
     $findDialog = {
-        $element = Find-OwnControl $desktop "Quick station selection" $windowType $children
-        if ($null -eq $element) {
-            $element = Find-OwnControl $window "Quick station selection" $windowType
+        $handle = [MuckeVisualProbe.Session]::OwnWindow($process.Id, "Quick station selection")
+        if ($handle -ne [IntPtr]::Zero) {
+            $element = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+            if ($null -ne $element -and $element.Current.ProcessId -eq $process.Id) { $element }
         }
-        $element
     }
     $dialog = Wait-ForProbe "the quick station dialog" $findDialog
     $search = Wait-ForProbe "the accessible station search" {
@@ -215,7 +248,7 @@ try {
         -not (& $findDialog)
     } | Out-Null
 
-    if (-not $process.CloseMainWindow() -or -not $process.WaitForExit(6000)) {
+    if (-not [MuckeVisualProbe.Session]::Close($process.Id) -or -not $process.WaitForExit(6000)) {
         throw "The test app did not close normally."
     }
     if ($process.ExitCode -ne 0) { throw "The test app exited with code $($process.ExitCode)." }

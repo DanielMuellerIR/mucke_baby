@@ -1,6 +1,9 @@
 #include "../src/data/catalogservice.h"
 #include "../src/data/librarystore.h"
 #include "../src/media/mediaengine.h"
+#ifdef Q_OS_WIN
+#include "../src/media/recorder.h"
+#endif
 #include "../src/ui/historyfilter_p.h"
 #include "../src/ui/mainwindow.h"
 #include "../src/ui/consolewidgets.h"
@@ -658,6 +661,20 @@ class UIFlowTest final : public QObject {
         const QString data = temporary.filePath("data"), cache = temporary.filePath("cache"),
                       recordings = temporary.filePath("recordings");
         QDir().mkpath(recordings);
+#ifdef Q_OS_WIN
+        // Unter Windows bindet der Index jeden Eintrag an die NTFS-Dateikennung.
+        {
+            auto now = QDateTime::fromString("2026-10-28T12:00:00.000Z", Qt::ISODateWithMs);
+            MediaPrivate::Recorder recorder(recordings, [&] { return now; });
+            recorder.initialize();
+            recorder.beginSession("Fixture Jazz", "session");
+            recorder.setEnabled(true);
+            recorder.audio(QByteArray::fromHex("fffb") + QByteArray(126, 'a'));
+            QVERIFY(recorder.active());
+            now = now.addSecs(120);
+            recorder.finish();
+        }
+#else
         QFile audio(recordings + "/fixture.mp3");
         QVERIFY(audio.open(QIODevice::WriteOnly));
         audio.write(QByteArray(128, '\0'));
@@ -667,6 +684,7 @@ class UIFlowTest final : public QObject {
         index.write(
             R"({"version":1,"recordings":[{"id":"fixture","file":"fixture.mp3","station":"Fixture Jazz","sessionID":"session","ext":"mp3","start":"2026-10-28T12:00:00.000Z","end":"2026-10-28T12:02:00.000Z","receivedEnd":"2026-10-28T12:02:00.000Z","bytes":128,"active":false}],"currentBoundaries":[]})");
         index.close();
+#endif
         LibraryStore store(data);
         QVERIFY(store.load());
         for (const auto &station : store.stations())

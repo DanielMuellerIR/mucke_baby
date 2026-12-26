@@ -7,7 +7,7 @@ Größen, echte Pixelmaße und Spaltenbreiten. Es speichert die aufgelösten
 Schriftfamilien und die gemessene Skalierung in `manifest.json`.
 
 ```powershell
-.\windows\visual\capture.ps1 -Application C:\Pfad\mucke-baby.exe -Output C:\Pruefung\bilder
+.\windows\visual\capture.ps1 -Application C:\Pfad\MuckeBaby.exe -Output C:\Pruefung\bilder
 ```
 
 Der erste Lauf setzt die Windows-Anzeige auf 100 % voraus. Qt simuliert 100 %
@@ -36,8 +36,8 @@ Textskalierung und Audio braucht es einen echten Windows-Lauf.
 ## UI Automation in der SSH-Sitzung
 
 ```powershell
-powershell.exe -NoProfile -File .\windows\visual\uia-smoke.ps1 -Application C:\Pfad\mucke-baby.exe
-powershell.exe -NoProfile -File .\windows\visual\uia-smoke.ps1 -Application C:\Pfad\mucke-baby.exe -Theme stack
+pwsh.exe -NoProfile -File .\windows\visual\uia-smoke.ps1 -Application C:\Pfad\MuckeBaby.exe
+pwsh.exe -NoProfile -File .\windows\visual\uia-smoke.ps1 -Application C:\Pfad\MuckeBaby.exe -Theme stack
 ```
 
 Der Test prüft die installierbare App mit dem Windows-Qt-Backend in einem
