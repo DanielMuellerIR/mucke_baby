@@ -26,7 +26,28 @@ try {
     $result = Start-Process -FilePath $Setup -ArgumentList ($flags + ('/DIR="' + $install + '"')) -PassThru -Wait
     if ($result.ExitCode -ne 0 -or !(Test-Path -LiteralPath $uninstall)) { throw "Setup-Fehler $($result.ExitCode)" }
     $argsText = '--data-dir "{0}\data" --cache-dir "{0}\cache" --recordings-dir "{0}\music" --state-file "{0}\state.json" --no-autoplay --quit-after 15000' -f $work
-    $launcher = Start-Process -FilePath "$install\MuckeBabyLauncher.exe" -ArgumentList $argsText -PassThru
+    $starter = "$install\MuckeBabyLauncher.exe"
+    $pending = [IO.File]::ReadAllLines("$install\mucke-install.state")[2]
+    $query = Start-Process -FilePath $starter -ArgumentList '--version' -RedirectStandardOutput "$work\version.txt" -PassThru -Wait
+    if ($query.ExitCode -or !$pending -or (Get-Content "$work\version.txt") -ne "MuckeBaby $pending" -or
+        [IO.File]::ReadAllLines("$install\mucke-install.state")[2] -ne $pending) {
+        throw 'Versionsausgabe fehlt oder Versionsabfrage hat den Erststart verbraucht.'
+    }
+    # Direkter Start über einen möglichen Taskleisten-Pin. Auch ohne Fenster
+    # muss die App über den Starter laufen und die Deinstallation sperren.
+    $direct = "$install\versions\$pending\MuckeBaby.exe"
+    $pin = Start-Process -FilePath $direct -ArgumentList ("--no-window " + $argsText.Replace("15000", "8000")) -PassThru
+    if (!$pin.WaitForExit(5000) -or $pin.ExitCode) { throw 'Direktstart erreichte den Starter nicht.' }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 150
+        if ($timer.Elapsed.TotalSeconds -gt 12) { throw 'Keine Bestätigung des Starts ohne Fenster.' }
+    } until ([IO.File]::ReadAllLines("$install\mucke-install.state")[1] -eq $pending -and (Test-Path "$work\state.json"))
+    $hiddenApp = Get-Process -Id (Get-Content "$work\state.json" -Raw | ConvertFrom-Json).pid
+    $blocked = Start-Process -FilePath $uninstall -ArgumentList $flags -Wait -PassThru
+    if (!$blocked.ExitCode -or !$hiddenApp.WaitForExit(20000)) { throw 'Installationssperre oder Beenden fehlgeschlagen.' }
+    Remove-Item -LiteralPath "$work\state.json"
+    $launcher = Start-Process -FilePath $starter -ArgumentList $argsText -PassThru
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         Start-Sleep -Milliseconds 200
