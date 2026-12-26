@@ -1,0 +1,15 @@
+# Die Freigabe für Zeitversatz bezieht sich auf die getrennt geprüfte
+# Windows-Auslieferung. Ein anderer Decoder darf weiter live spielen.
+file(GLOB_RECURSE plugins RELATIVE "${MUCKE_DEPS}/vlc" "${MUCKE_DEPS}/vlc/plugins/*.dll")
+set(inventory "")
+foreach(binary libvlc.dll libvlccore.dll ${plugins})
+    file(SHA256 "${MUCKE_DEPS}/vlc/${binary}" digest)
+    string(APPEND inventory "${binary} ${digest}\n")
+endforeach()
+string(SHA256 decoder_id "${inventory}")
+message(STATUS "Windows libVLC SHA256: ${decoder_id}")
+if(decoder_id STREQUAL "d97ca33f8f4b5df590b8839136bd11f68ddfe2f8f2d41342d25c9671f46a6b71")
+    set(MUCKE_TESTED_LIBVLC ON)
+else()
+    message(WARNING "Ungeprüfte libVLC-Bibliotheken. Zeitversatz bleibt deaktiviert.")
+endif()

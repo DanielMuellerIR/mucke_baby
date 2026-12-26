@@ -1,0 +1,4 @@
+<RCC><qresource prefix="/">
+<file alias="updater/update.py">tools/update.py</file>
+<file alias="updater/install.py">tools/install.py</file>
+</qresource></RCC>

@@ -1,0 +1,52 @@
+[
+  {
+    "name": "vlc.7z",
+    "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.7z",
+    "sha256": "1ed59c09152e78aff84663fa76efab26057716576db74332858810e5ef54ae1f"
+  },
+  {
+    "name": "sodium.zip",
+    "url": "https://download.libsodium.org/libsodium/releases/libsodium-1.0.23-msvc.zip",
+    "sha256": "99500269599821142ec2391ee5b455c3b2a376b22a8230a5ba7e0da5443e5669"
+  },
+  {
+    "name": "json.hpp",
+    "url": "https://github.com/nlohmann/json/releases/download/v3.12.0/json.hpp",
+    "sha256": "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
+  },
+  {
+    "name": "ffmpeg.zip",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-26-12-40/ffmpeg-n8.1.4-49-gaa9f7a5289-win64-lgpl-8.1.zip",
+    "sha256": "a88dcfab06cbd4e652bd06d87d53bb22fda3ec8bf13d4621219c7c887cf7e2e6"
+  },
+  {
+    "name": "qtbase.7z",
+    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+    "sha256": "7e96dac9569f350c4e328be9f4a53ed18175ebfeec3e997cdd16832582ceb71e"
+  },
+  {
+    "name": "qttranslations.7z",
+    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+    "sha256": "716a4c98a0a9db9f1ef043be44eac7a711e165f19e7b882625ba311617298a3e"
+  },
+  {
+    "name": "MIT-json.txt",
+    "url": "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/LICENSE.MIT",
+    "sha256": "46a65cffd1ea955132d95a8dd921640714a8d6b537d2e4e482d31145ae95b603"
+  },
+  {
+    "name": "ISC-sodium.txt",
+    "url": "https://raw.githubusercontent.com/jedisct1/libsodium/1.0.23-RELEASE/LICENSE",
+    "sha256": "508a76d186356c0dd807a670ef510964f8724557024796a2c426c6c0e19ab683"
+  },
+  {
+    "name": "GPL-3.0.txt",
+    "url": "https://raw.githubusercontent.com/qt/qtbase/v6.12.1/LICENSES/GPL-3.0-only.txt",
+    "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+  },
+  {
+    "name": "LGPL-3.0.txt",
+    "url": "https://raw.githubusercontent.com/qt/qtbase/v6.12.1/LICENSES/LGPL-3.0-only.txt",
+    "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"
+  }
+]

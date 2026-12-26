@@ -1,0 +1,49 @@
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Root, [string]$Iscc)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$Root = [IO.Path]::GetFullPath($Root)
+$repo = (Resolve-Path "$PSScriptRoot\..\..").Path
+$deps = "$Root\deps"
+$build = "$Root\build"
+# Kein Mischen neuer Dateien mit Resten eines früheren Builds.
+$runtime = Join-Path $Root ("runtime-" + [Guid]::NewGuid().ToString('N'))
+$licenses = "$runtime\licenses"
+New-Item $licenses,"$runtime\translations" -ItemType Directory -Force | Out-Null
+Copy-Item "$build\MuckeBaby.exe","$build\mucke-baby.exe" $runtime
+& "$deps\qt\bin\windeployqt.exe" --release --no-compiler-runtime --no-translations --no-opengl-sw `
+    --no-system-d3d-compiler --exclude-plugins qopensslbackend,qdirect2d "$runtime\MuckeBaby.exe"
+if ($LASTEXITCODE) { throw 'Qt konnte nicht bereitgestellt werden.' }
+Copy-Item "$deps\qt\translations\qtbase_de.qm" "$runtime\translations"
+Set-Content "$runtime\qt.conf" "[Paths]`nPrefix=.`nPlugins=.`nTranslations=translations" -Encoding ascii
+$crt = Join-Path $env:VCToolsRedistDir 'x64\Microsoft.VC143.CRT'
+Copy-Item "$crt\*.dll" $runtime
+Copy-Item "$deps\vlc\libvlc.dll","$deps\vlc\libvlccore.dll" $runtime
+# Die libVLC-Plugins liegen in einem eigenen Unterordner neben der Bibliothek.
+Get-ChildItem "$deps\vlc\plugins" -File -Recurse -Filter '*.dll' | ForEach-Object {
+    $dir = Join-Path $runtime ([IO.Path]::GetRelativePath("$deps\vlc", $_.DirectoryName))
+    New-Item $dir -ItemType Directory -Force | Out-Null
+    Copy-Item -LiteralPath $_.FullName -Destination $dir
+}
+Copy-Item "$deps\ffmpeg\bin\ffmpeg.exe","$deps\ffmpeg\bin\ffprobe.exe" $runtime
+Copy-Item "$repo\LICENSE","$repo\THIRD-PARTY.md","$repo\linux\resources\fonts\OFL.txt" $licenses
+Copy-Item "$deps\vlc\COPYING.txt" "$licenses\VLC.txt"
+Copy-Item "$deps\ffmpeg\LICENSE.txt" "$licenses\FFmpeg.txt"
+foreach ($text in 'ISC-sodium.txt','MIT-json.txt','GPL-3.0.txt','LGPL-3.0.txt') {
+    Copy-Item "$Root\cache\$text" $licenses
+}
+foreach ($file in 'platforms\qwindows.dll','tls\qschannelbackend.dll','Qt6Widgets.dll','Qt6Gui.dll',
+                  'Qt6Core.dll','Qt6Network.dll','msvcp140.dll','vcruntime140.dll','plugins\codec\libavcodec_plugin.dll') {
+    if (!(Test-Path -LiteralPath "$runtime\$file" -PathType Leaf)) { throw "Paketbestandteil fehlt: $file" }
+}
+if (Get-ChildItem $runtime -Recurse -File -Filter 'seed-stations.json') { throw 'Private Senderliste im Paket.' }
+$inventory = Get-ChildItem $runtime -File -Recurse | Sort-Object FullName | ForEach-Object {
+    $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+    "$hash  $([IO.Path]::GetRelativePath($runtime, $_.FullName))"
+}
+Set-Content "$runtime.sha256" $inventory -Encoding utf8
+Write-Output "Laufzeitverzeichnis $runtime"
+if ($Iscc) {
+    & "$PSScriptRoot\build-installer.ps1" -RuntimeDir $runtime -LauncherExe "$build\MuckeBabyLauncher.exe" `
+        -OutputDir "$Root\setup" -Iscc $Iscc
+}
