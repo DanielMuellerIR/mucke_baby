@@ -8,6 +8,10 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include <QtWidgets>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <dwmapi.h>
+#endif
 
 using namespace Mucke;
 
@@ -15,6 +19,43 @@ class VisualTest final : public QObject {
     Q_OBJECT
 
 private slots:
+#ifdef Q_OS_WIN
+    void nativeTitleBars() {
+        if (QGuiApplication::platformName() != "windows") QSKIP("Windows-Desktop erforderlich");
+        HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW)};
+        QVERIFY(SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0));
+        if (contrast.dwFlags & HCF_HIGHCONTRASTON) QSKIP("Systemkontrast hat Vorrang");
+
+        QTemporaryDir directory;
+        LibraryStore store(directory.filePath("data"));
+        QVERIFY(store.load());
+        CatalogService catalog(directory.filePath("cache"));
+        MediaEngine media(directory.filePath("recordings"), directory.filePath("cache"));
+        MainWindow window(&store, &catalog, &media);
+        window.show();
+        window.showMiniPlayer();
+        auto *mini = window.findChild<QDialog *>("miniPlayer");
+        QVERIFY(mini);
+        // Windows lässt den Modus der nativen Fensterknöpfe auslesen.
+        // Die beiden Farbwerte selbst unterstützt DwmGetWindowAttribute nicht.
+        const auto check = [](QWidget *widget, BOOL expected) {
+            const auto hwnd = reinterpret_cast<HWND>(widget->winId());
+            BOOL dark = FALSE;
+            QCOMPARE(DwmGetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark)), S_OK);
+            QCOMPARE(dark, expected);
+        };
+        QApplication::processEvents();
+        check(&window, TRUE);
+        check(mini, TRUE);
+        window.applyTheme("danish");
+        check(&window, FALSE);
+        check(mini, FALSE);
+        window.applyTheme("midi");
+        check(&window, TRUE);
+        check(mini, TRUE);
+        media.shutdown();
+    }
+#endif
     void quickSelection() {
         QTemporaryDir directory;
         LibraryStore store(directory.filePath("data"));

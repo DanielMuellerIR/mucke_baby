@@ -421,16 +421,13 @@ class UIFlowTest final : public QObject {
         LibraryStore store(temporary.filePath("data")); QVERIFY(store.load());
         CatalogService catalog(temporary.filePath("cache"));
         MediaEngine media(temporary.filePath("recordings"), temporary.filePath("cache"));
-        for (const auto &choice : {QString(), QString("acid"), QString("unknown")}) {
+        for (const auto &choice : {QString(), QString("acid"), QString("schlicht"), QString("unknown")}) {
             if (!choice.isEmpty()) QVERIFY(store.saveSettings({{"selectedTheme", choice}}));
             MainWindow window(&store, &catalog, &media);
             auto *visual = dynamic_cast<Console::Visualizer *>(window.findChild<QWidget *>("mainVisualizer"));
             QVERIFY(visual);
-#ifdef Q_OS_WIN
-            QCOMPARE(visual->theme, choice == "acid" ? QString("acid") : QString("schlicht"));
-#else
-            QCOMPARE(visual->theme, choice == "acid" ? QString("acid") : QString("midi"));
-#endif
+            const QString expected = choice.isEmpty() || choice == "unknown" ? QString("midi") : choice;
+            QCOMPARE(visual->theme, expected);
         }
         media.shutdown();
     }

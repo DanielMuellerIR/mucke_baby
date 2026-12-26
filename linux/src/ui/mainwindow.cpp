@@ -1,4 +1,7 @@
 #include "mainwindow.h"
+#ifdef Q_OS_WIN
+#include "titlebar.h"
+#endif
 #include "../i18n.h"
 #include "consolewidgets.h"
 #include "dialogwidgets_p.h"
@@ -33,11 +36,7 @@ QString duration(double seconds) {
 const QStringList themeIDs = {"schlicht", "acid", "retro", "fanzine", "stack", "danish", "midi"};
 const QStringList themeNames = {"Standard",  "Acid Rave", "Retro",     "Fanzine",
                                 "GuitarAmp", "Danish",    "Black MIDI"};
-#ifdef Q_OS_WIN
-const QString defaultThemeID = "schlicht";
-#else
 const QString defaultThemeID = "midi";
-#endif
 constexpr int minimumZoom = -3, maximumZoom = 5;
 
 QString stationSearchKey(const QString &text) {
@@ -176,6 +175,9 @@ class MainWindow::Impl {
         return control;
     }
 
+#ifdef Q_OS_WIN
+    WindowsTitleBar titleBar{q};
+#endif
     QDialog *mini = nullptr, *full = nullptr;
     SurfaceWidget *miniSurface = nullptr;
     QWidget *miniBufferControls = nullptr;
@@ -1543,6 +1545,9 @@ class MainWindow::Impl {
                                                             : germanOrEnglish("Verlauf", "History"));
         columns->setStyleSheet(QString("Mucke--Console--Columns{background:%1;}").arg(c.divider.name()));
         q->setStyleSheet(css);
+#ifdef Q_OS_WIN
+        titleBar.setColors(c.panel, c.fg);
+#endif
         for (auto *bar : adaptiveBars)
             bar->setInk(id == "retro" ? QColor("#6B5432") : c.muted);
         headerSurface->setFixedHeight(std::max(id == "stack" || id == "retro" ? 52 : 38,
