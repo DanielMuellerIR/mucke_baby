@@ -31,7 +31,10 @@ und ein minimiertes Fenster wiederholen.
 ## Decoderfreigabe für Zeitversatz
 
 `linux/tests/timeshift_pcm.cpp` gegen dasselbe `mucke-media` und
-dieselbe libVLC 3 wie die Windows-App bauen. Die Test-EXE in eine
+dieselbe libVLC 3 wie die Windows-App bauen. Im separaten Prüfbuild
+\`MUCKE_WINDOWS_PCM_PROOF_BUILD=1\` für \`decoderprofile.cpp\` definieren.
+Der Prüfbuild testet die Kandidatenprofile des Prüftreibers mit dem
+Produktionspuffer. Die Test-EXE in eine
 isolierte Kopie des zu prüfenden Pakets neben die Windows-App und ihre
 DLLs legen. Den Hash von `libvlc.dll`, `libvlccore.dll` und den mitgelieferten
 VLC-Plugins dokumentieren.

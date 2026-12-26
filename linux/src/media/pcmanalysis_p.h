@@ -55,7 +55,8 @@ public:
             if (i < j) std::swap(fft[i], fft[j]);
         }
         for (std::size_t length = 2; length <= fft.size(); length <<= 1) {
-            const std::complex<float> base(std::cos(-2 * pi / length), std::sin(-2 * pi / length));
+            const double angle = -2 * pi / static_cast<double>(length);
+            const std::complex<float> base(static_cast<float>(std::cos(angle)), static_cast<float>(std::sin(angle)));
             for (std::size_t start = 0; start < fft.size(); start += length) {
                 std::complex<float> factor(1, 0);
                 for (std::size_t j = 0; j < length / 2; ++j) {

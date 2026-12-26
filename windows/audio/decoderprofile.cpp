@@ -2,10 +2,26 @@
 
 namespace Mucke::MediaPrivate {
 
-DecoderProfile verifiedWindowsTimeshiftProfile(QString codec, int decodedSampleRate, const char *) {
-    // Bis zur vollständigen PCM-Abnahme eines konkreten Windows-Pakets
-    // bleiben alle Windows-Profile live. Eine VLC-Versionsnummer genügt nicht.
-    return {codec.toLower(), decodedSampleRate, 0, false};
+DecoderProfile verifiedWindowsTimeshiftProfile(QString codec, int decodedSampleRate, const char *vlcVersion) {
+    DecoderProfile profile{codec.toLower(), decodedSampleRate, 0, false};
+#if defined(MUCKE_WINDOWS_PCM_PROOF_BUILD) && MUCKE_WINDOWS_PCM_PROOF_BUILD
+    // Nur im separaten Decoder-Prüfbuild Kandidaten mit dem echten Puffer
+    // testen. Das Prüfsystem vergleicht jeden PCM-Wert vor der Freigabe.
+    const bool mp3 = profile.codec == QStringLiteral("mp3");
+    const bool aac = profile.codec == QStringLiteral("aac");
+    const int rate = decodedSampleRate;
+    const bool standardRate = rate == 48000 || rate == 44100 || rate == 32000;
+    const bool lowerMp3Rate = mp3 && (rate == 24000 || rate == 22050 || rate == 16000);
+    if ((mp3 || aac) && (standardRate || lowerMp3Rate) && QByteArray(vlcVersion).startsWith("3.")) {
+        profile.clockCorrectionFrames = mp3 ? ((rate == 32000 || rate == 16000) ? 1 : 2) : (rate == 32000 ? 1 : 0);
+        profile.verified = true;
+    }
+#else
+    Q_UNUSED(vlcVersion);
+    // Die ausgelieferte App spielt bis zur PCM-Abnahme live. Eine
+    // Versionsnummer belegt keinen konkreten geprüften Windows-Decoder.
+#endif
+    return profile;
 }
 
 }
