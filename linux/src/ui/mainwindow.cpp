@@ -33,7 +33,11 @@ QString duration(double seconds) {
 const QStringList themeIDs = {"schlicht", "acid", "retro", "fanzine", "stack", "danish", "midi"};
 const QStringList themeNames = {"Standard",  "Acid Rave", "Retro",     "Fanzine",
                                 "GuitarAmp", "Danish",    "Black MIDI"};
+#ifdef Q_OS_WIN
+const QString defaultThemeID = "schlicht";
+#else
 const QString defaultThemeID = "midi";
+#endif
 constexpr int minimumZoom = -3, maximumZoom = 5;
 
 QString stationSearchKey(const QString &text) {
@@ -78,6 +82,22 @@ protected:
                          fontMetrics().elidedText(text(), Qt::ElideRight, width()));
     }
 };
+#ifdef Q_OS_WIN
+// Beim Windows-Stil bleibt der über das Stylesheet reservierte Pfeilbereich
+// leer. Den Hinweis selbst zeichnen, die native Bedienung bleibt erhalten.
+class FilterComboBox final : public QComboBox {
+    void paintEvent(QPaintEvent *event) override {
+        QComboBox::paintEvent(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(palette().color(QPalette::Text), 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.translate(isRightToLeft() ? 10 : width() - 10, height() / 2);
+        painter.drawPolyline(QPolygonF{{-3.5, -1.5}, {0, 1.5}, {3.5, -1.5}});
+    }
+};
+#else
+using FilterComboBox = QComboBox;
+#endif
 using DialogWidgets::button;
 using DialogWidgets::dialogButtons;
 QTableView *table(QStandardItemModel *model) {
@@ -308,7 +328,7 @@ class MainWindow::Impl {
         search->setAccessibleName(germanOrEnglish("Sender suchen", "Search stations"));
         filterLayout->addWidget(search);
         auto *filters = new QHBoxLayout;
-        group = new QComboBox;
+        group = new FilterComboBox;
         favorites = new QCheckBox("★");
         favorites->setToolTip(germanOrEnglish("Nur Favoriten", "Favorites only"));
         favorites->setAccessibleName(favorites->toolTip());
@@ -328,6 +348,11 @@ class MainWindow::Impl {
         stationModel->setHorizontalHeaderLabels({germanOrEnglish("Sender", "Station"), "★"});
         stationView = table(stationModel);
         stationView->setObjectName("stations");
+#ifdef Q_OS_WIN
+        // Sonst erzwingt das Windows-Theme die Höhe seiner Tabellenköpfe
+        // auch bei ausgeblendetem Kopf für jede einzelne Senderzeile.
+        stationView->verticalHeader()->setMinimumSectionSize(20);
+#endif
         stationView->setAccessibleName(germanOrEnglish("Senderliste", "Station list"));
         stationView->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
         stationView->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
@@ -392,9 +417,10 @@ class MainWindow::Impl {
         hl->setSpacing(6);
         auto *hf = new QHBoxLayout;
         historySearch = new QLineEdit;
+        historySearch->setObjectName("historySearch");
         historySearch->setPlaceholderText(germanOrEnglish("Titel / Künstler filtern", "Filter title / artist"));
-        historyStation = new QComboBox;
-        period = new QComboBox;
+        historyStation = new FilterComboBox;
+        period = new FilterComboBox;
         period->addItems({germanOrEnglish("Alle Zeiten", "All time"), germanOrEnglish("Heute", "Today"), germanOrEnglish("7 Tage", "7 days"),
                           germanOrEnglish("30 Tage", "30 days"), germanOrEnglish("Zeitraum …", "Custom dates …")});
         period->setObjectName("historyPeriod");
@@ -601,7 +627,11 @@ class MainWindow::Impl {
         footerSurface = new SurfaceWidget(Surface::Footer);
         footerSurface->setObjectName("consoleFooter");
         auto *footer = new QHBoxLayout(footerSurface);
+#ifdef Q_OS_WIN
+        footer->setContentsMargins(16, 6, 12, 6);
+#else
         footer->setContentsMargins(16, 9, 12, 9);
+#endif
         footer->setSpacing(9);
         auto *playingWidget = new QWidget;
         auto *playingText = new QVBoxLayout(playingWidget);
@@ -679,7 +709,11 @@ class MainWindow::Impl {
         volume = new Console::VolumeSlider;
         volume->setObjectName("volume");
         volume->setRange(0, 100);
+#ifdef Q_OS_WIN
+        volume->setFixedWidth(96);
+#else
         volume->setFixedWidth(140);
+#endif
         volume->setAccessibleName(germanOrEnglish("Lautstärke", "Volume"));
         footer->addWidget(volume);
         volumeKnob = new Console::VolumeKnob;
@@ -938,11 +972,19 @@ class MainWindow::Impl {
         delete mini;
         delete full;
     }
+    void resizeTitleArea() {
+#ifdef Q_OS_WIN
+        // Ohne Meldung reichen zwei Zeilen. Bei einem Fehler darf die
+        // zusätzliche Statuszeile auch nach dem Zoomen nicht abgeschnitten sein.
+        titleScroll->setMinimumHeight(qRound((status->isHidden() ? 36 : 52) * fontScale()));
+#endif
+    }
     void error(QString e) {
         notice = e;
         noticeTimer.start(15000);
         status->setText(e);
         status->show();
+        resizeTitleArea();
     }
     bool confirm(QString question) {
         return QMessageBox::question(q, germanOrEnglish("Bitte bestätigen", "Please confirm"), question,
@@ -1100,6 +1142,16 @@ class MainWindow::Impl {
         if (!store->saveSettings({{"uiZoom", uiZoom}}))
             error(store->lastError());
     }
+    void resizeStationRows() {
+#ifdef Q_OS_WIN
+        // resizeRowsToContents berücksichtigt auch das Polster der unsichtbaren
+        // Zeilenköpfe. Für Sender zählt nur die ein- bzw. zweizeilige Beschriftung.
+        for (int i = 0; i < stationModel->rowCount(); ++i)
+            stationView->setRowHeight(i, stationDelegate->sizeHint({}, stationModel->index(i, 0)).height());
+#else
+        stationView->resizeRowsToContents();
+#endif
+    }
     void stations() {
         QString id = selectedID(stationView);
         stationModel->removeRows(0, stationModel->rowCount());
@@ -1131,7 +1183,7 @@ class MainWindow::Impl {
             if (s.id == id)
                 stationView->selectRow(stationModel->rowCount() - 1);
         }
-        stationView->resizeRowsToContents();
+        resizeStationRows();
         stationCount->setText(germanOrEnglish("%1 von %2 Sendern", "%1 of %2 stations")
                                   .arg(stationModel->rowCount())
                                   .arg(store->stations().size()));
@@ -1258,7 +1310,7 @@ class MainWindow::Impl {
                 item->setData(current && s.state != PlaybackState::Stopped, Console::ActiveRole);
                 item->setData(current ? trackName(s.heardTrack) : QString(), Console::SubtitleRole);
             }
-            stationView->resizeRowsToContents();
+            resizeStationRows();
             for (int i = 0; i < historyModel->rowCount(); ++i)
                 historyModel->item(i)->setData(historyModel->item(i)->data(Qt::UserRole).toString() ==
                                                    s.heardTrack.id,
@@ -1323,6 +1375,7 @@ class MainWindow::Impl {
         status->setVisible(!notice.isEmpty() || !s.error.isEmpty() || s.sleepRemaining > 0 ||
                            recordingWaiting || s.state == PlaybackState::Resolving ||
                            s.state == PlaybackState::Buffering);
+        resizeTitleArea();
         const bool buffered = s.timeshiftEnabled || s.timeshiftAvailable;
         bufferControls->setVisible(buffered || s.previewActive);
         for (auto *control : QList<QWidget *>{back15, forward15, liveButton, delay, bufferStatus})
@@ -1432,6 +1485,20 @@ class MainWindow::Impl {
             css +=
                 "QWidget#historyActionsBar{background:#EEE3C7;} QWidget#historyPanel QLabel{color:#5C4A38;} QWidget#historyPanel QLineEdit,QWidget#historyPanel QComboBox{background:#E3D7BC;color:#2A2018;}";
         static const QRegularExpression pixelFontSize(QStringLiteral("font-size:(\\d+)px"));
+#ifdef Q_OS_WIN
+        // Kleinere Zeichenhöhe von Segoe UI und Consolas bei gleicher
+        // nomineller Größe ausgleichen, auch für den skalierten Text.
+        css += "QWidget#stationPanel QComboBox::down-arrow,QWidget#historyPanel QComboBox::down-arrow{image:none;}"
+               "QLabel#sectionHeading,QLabel#historyHeading{font-size:12px;}"
+               "QLabel#version,QLabel#resultCount{font-size:11px;}"
+               "QLineEdit#stationSearch,QLineEdit#historySearch{font-size:13px;}";
+        if (id == "midi" || id == "acid" || id == "schlicht")
+            css += c.panel.lightness() < 128
+                ? "QLineEdit#stationSearch,QLineEdit#historySearch{background:rgba(255,255,255,14);}"
+                  "QWidget#stationPanel QComboBox,QWidget#historyPanel QComboBox{background:rgba(255,255,255,22);}"
+                : "QLineEdit#stationSearch,QLineEdit#historySearch{background:#F3F3F3;}"
+                  "QWidget#stationPanel QComboBox,QWidget#historyPanel QComboBox{background:#EBEBEB;}";
+#endif
         QString scaledCss;
         qsizetype start = 0;
         for (const auto &match : pixelFontSize.globalMatch(css)) {
@@ -1444,7 +1511,12 @@ class MainWindow::Impl {
             surface->theme = id;
             surface->update();
         }
+#ifdef Q_OS_WIN
+        footerSurface->setMinimumHeight(52);
+        resizeTitleArea();
+#else
         footerSurface->setMinimumHeight(66);
+#endif
         for (auto *delegate : {stationDelegate, historyDelegate, bookmarkDelegate}) {
             delegate->theme = id;
             delegate->fontScale = fontScale();
@@ -1507,7 +1579,7 @@ class MainWindow::Impl {
         zoomIn->setEnabled(uiZoom < maximumZoom);
         zoomOut->setEnabled(uiZoom > minimumZoom);
         zoomReset->setEnabled(uiZoom != 0);
-        stationView->resizeRowsToContents();
+        resizeStationRows();
         stationView->viewport()->update();
         historyView->viewport()->update();
         bookmarkView->viewport()->update();
@@ -2720,10 +2792,11 @@ class MainWindow::Impl {
                 QString("track-%1").arg(i));
         stationCount->setText(germanOrEnglish("15 von 15 Sendern", "15 of 15 stations"));
         historyCount->setText(germanOrEnglish("8 von 8 Titeln", "8 of 8 tracks"));
-        stationView->resizeRowsToContents();
+        resizeStationRows();
         now->setText(fixtureTitle);
         artist->setText(fixtureStation);
         status->hide();
+        resizeTitleArea();
         recordStatus->clear();
         bufferControls->hide();
         QStringList captures = themeIDs;

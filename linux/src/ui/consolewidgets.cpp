@@ -149,6 +149,10 @@ Colors colors(const QString &id) {
         return {"#050507", "#0A0A12", "#060608", "#E8E8FF", "#7A7AA0",
                 "#FF2EC4", "#1EE6FF", "#1A1A2E", mono,      mono};
     const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
+#ifdef Q_OS_WIN
+    if (!dark) return {"#FFFFFF", "#FFFFFF", "#FFFFFF", "#252525", "#747474",
+                       "#007AFF", "#007AFF", "#E5E5E5", sans, sans};
+#endif
     return dark ? Colors{"#202020", "#202020", "#202020", "#EAEAEA", "#A0A0A0",
                          "#008CFF", "#008CFF", "#343434", sans,      sans}
                 : Colors{"#F5F5F5", "#F7F7F7", "#FFFFFF", "#252525", "#747474",
@@ -536,8 +540,14 @@ void Columns::showHistory(bool visible) {
 }
 ItemDelegate::ItemDelegate(Kind kind, QObject *parent) : QStyledItemDelegate(parent), kind(kind) {}
 QSize ItemDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const {
-    if (kind == Kind::Station)
-        return {100, qRound((index.data(SubtitleRole).toString().isEmpty() ? 33 : 49) * fontScale)};
+    if (kind == Kind::Station) {
+#ifdef Q_OS_WIN
+        const int row = (theme == "retro" || theme == "stack") ? 33 : 30;
+#else
+        const int row = 33;
+#endif
+        return {100, qRound((index.data(SubtitleRole).toString().isEmpty() ? row : 49) * fontScale)};
+    }
     const auto c = colors(theme);
     QFontMetrics metrics(consoleFont(c.font, qRound((theme == "fanzine" ? 13 : 12) * fontScale)));
     const QString title = index.siblingAtColumn(1).data().toString();
@@ -586,7 +596,12 @@ void ItemDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const 
                            theme == "acid" || theme == "midi" ? 4 : 2.5);
         }
         p->setPen(ink);
-        p->setFont(consoleFont(c.font, px(theme == "fanzine" ? 13 : 12),
+#ifdef Q_OS_WIN
+        const int stationSize = theme == "retro" ? 12 : 13;
+#else
+        const int stationSize = theme == "fanzine" ? 13 : 12;
+#endif
+        p->setFont(consoleFont(c.font, px(stationSize),
                                active              ? QFont::DemiBold
                                : theme == "danish" ? QFont::Light
                                                    : QFont::Normal));

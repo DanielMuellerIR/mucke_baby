@@ -426,7 +426,11 @@ class UIFlowTest final : public QObject {
             MainWindow window(&store, &catalog, &media);
             auto *visual = dynamic_cast<Console::Visualizer *>(window.findChild<QWidget *>("mainVisualizer"));
             QVERIFY(visual);
+#ifdef Q_OS_WIN
+            QCOMPARE(visual->theme, choice == "acid" ? QString("acid") : QString("schlicht"));
+#else
             QCOMPARE(visual->theme, choice == "acid" ? QString("acid") : QString("midi"));
+#endif
         }
         media.shutdown();
     }
@@ -470,7 +474,12 @@ class UIFlowTest final : public QObject {
         MainWindow window(&store, &catalog, &media); window.show();
         auto exercise = [&](QSlider *slider) {
             QVERIFY(slider); QVERIFY(slider->isVisible());
-            QVERIFY(slider->height() >= 40); QVERIFY(slider->width() >= 140);
+            QVERIFY(slider->height() >= 40);
+#ifdef Q_OS_WIN
+            QVERIFY(slider->width() >= (slider->objectName() == "volume" ? 96 : 140));
+#else
+            QVERIFY(slider->width() >= 140);
+#endif
             slider->setValue(10);
             QTest::mouseClick(slider, Qt::LeftButton, Qt::NoModifier, QPoint(slider->width() * 3 / 4, 2));
             QVERIFY(slider->value() >= 70 && slider->value() <= 85);
