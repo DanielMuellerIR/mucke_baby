@@ -18,7 +18,7 @@ using Microsoft::WRL::RuntimeClass;
 using Microsoft::WRL::RuntimeClassFlags;
 
 class Activation final : public RuntimeClass<RuntimeClassFlags<ClassicCom>,
-    IActivateAudioInterfaceCompletionHandler, FtmBase> {
+    FtmBase, IActivateAudioInterfaceCompletionHandler> {
 public:
     HRESULT begin(DWORD processID, IActivateAudioInterfaceAsyncOperation **operation) {
         parameters.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
@@ -95,7 +95,7 @@ public:
             sampleRate * channels * sizeof(std::int16_t), channels * sizeof(std::int16_t), 16, 0};
         hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
             AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
-                | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
             0, 0, &format, nullptr);
         if (FAILED(hr)) return hr;
         hr = client->SetEventHandle(event);

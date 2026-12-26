@@ -1,13 +1,9 @@
 #include "pulsemonitor.h"
+#include "pcmanalysis_p.h"
 #include "../i18n.h"
 #include <QElapsedTimer>
 #include <QTimer>
 #include <pulse/pulseaudio.h>
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <complex>
-#include <cstring>
 #include <unistd.h>
 namespace Mucke::MediaPrivate {
 class PulseMonitor::Impl {
@@ -23,8 +19,7 @@ public:
     quint64 changes = 0, scanChanges = 0;
     uint32_t selected = PA_INVALID_INDEX, candidate = PA_INVALID_INDEX, candidateSink = PA_INVALID_INDEX;
     qint64 lastScan = -3000, lastFrame = -100;
-    std::array<float, 1024> samples{};
-    size_t sampleCount = 0;
+    PcmAnalysis analysis;
     QString lastStatus;
     explicit Impl(PulseMonitor *object) : owner(object) {
         timer.setInterval(16); clock.start();
@@ -34,7 +29,7 @@ public:
     void message(QString value) { if (value != lastStatus) { lastStatus = value; if (owner->status) owner->status(value); } }
     void disconnectStream() {
         if (stream) { pa_stream_set_read_callback(stream, nullptr, nullptr); pa_stream_set_state_callback(stream, nullptr, nullptr); pa_stream_disconnect(stream); pa_stream_unref(stream); stream = nullptr; }
-        selected = PA_INVALID_INDEX; sampleCount = 0;
+        selected = PA_INVALID_INDEX; analysis.reset();
     }
     void close() {
         timer.stop(); disconnectStream();
@@ -100,7 +95,7 @@ public:
         if (end) { self->scanning = false; return; }
         if (!info || !info->monitor_source_name || self->matches != 1 || self->scanChanges != self->changes) return;
         self->disconnectStream();
-        const pa_sample_spec spec{PA_SAMPLE_FLOAT32NE, 48000, 1};
+        const pa_sample_spec spec{PA_SAMPLE_FLOAT32NE, PcmAnalysis::sampleRate, 1};
         self->stream = pa_stream_new(self->context, "Private visualizer", &spec, nullptr);
         if (!self->stream) return;
         // Nur dieses eine Sinkinput abonnieren. Ohne set_monitor_stream niemals einen globalen Monitor öffnen.
@@ -123,34 +118,18 @@ public:
             const void *bytes = nullptr; size_t length = 0;
             if (pa_stream_peek(stream, &bytes, &length) < 0 || length == 0) break;
             const size_t count = length / sizeof(float); const auto *values = static_cast<const float *>(bytes);
-            const size_t begin = count > self->samples.size() ? count - self->samples.size() : 0;
-            for (size_t i = begin; i < count; ++i) {
-                const float value = values && std::isfinite(values[i]) ? std::clamp(values[i], -1.0f, 1.0f) : 0;
-                self->samples[self->sampleCount++ % self->samples.size()] = value;
-            }
+            const size_t begin = count > PcmAnalysis::windowSize ? count - PcmAnalysis::windowSize : 0;
+            for (size_t i = begin; i < count; ++i) self->analysis.add(values ? values[i] : 0);
             pa_stream_drop(stream);
         }
-        if (self->clock.elapsed() - self->lastFrame >= 34 && self->sampleCount >= self->samples.size()) self->emitFrame();
+        if (self->clock.elapsed() - self->lastFrame >= 34 && self->analysis.ready()) self->emitFrame();
     }
     void emitFrame() {
         lastFrame = clock.elapsed();
-        QVector<float> waveform(256), spectrum(512); float square = 0;
-        std::array<std::complex<float>, 1024> fft{};
-        for (size_t i = 0; i < samples.size(); ++i) {
-            const float value = samples[(sampleCount + i) % samples.size()]; square += value * value;
-            fft[i] = value * float(0.5 - 0.5 * std::cos(2 * M_PI * i / (samples.size() - 1)));
-            if (i % 4 == 0) waveform[int(i / 4)] = value;
-        }
-        for (size_t i = 1, j = 0; i < fft.size(); ++i) { size_t bit = fft.size() >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) std::swap(fft[i], fft[j]); }
-        for (size_t length = 2; length <= fft.size(); length <<= 1) {
-            const std::complex<float> base(std::cos(-2 * M_PI / length), std::sin(-2 * M_PI / length));
-            for (size_t start = 0; start < fft.size(); start += length) {
-                std::complex<float> factor(1, 0);
-                for (size_t j = 0; j < length / 2; ++j) { auto even = fft[start + j], odd = fft[start + j + length / 2] * factor; fft[start + j] = even + odd; fft[start + j + length / 2] = even - odd; factor *= base; }
-            }
-        }
-        for (int i = 0; i < spectrum.size(); ++i) spectrum[i] = std::clamp(std::abs(fft[size_t(i + 1)]) / 256.0f, 0.0f, 1.0f);
-        if (owner->frames) owner->frames(waveform, spectrum, std::sqrt(square / samples.size()));
+        if (!owner->frames) return;
+        const auto frame = analysis.frame();
+        owner->frames(QVector<float>(frame.waveform.begin(), frame.waveform.end()),
+            QVector<float>(frame.spectrum.begin(), frame.spectrum.end()), frame.rms);
     }
 };
 PulseMonitor::PulseMonitor(QObject *parent) : QObject(parent), d(std::make_unique<Impl>(this)) {}
