@@ -2,6 +2,8 @@
 """Erzeugt einen signierten Windows-Feed aus dem fertigen Setup. Kein Upload."""
 
 import argparse
+import base64
+import plistlib
 import hashlib
 import json
 import re
@@ -16,7 +18,9 @@ def main():
     parser.add_argument("--installer", required=True, type=Path)
     parser.add_argument("--url", required=True)
     parser.add_argument("--notes", required=True, type=Path)
-    parser.add_argument("--signing-key", required=True, type=Path)
+    signer = parser.add_mutually_exclusive_group(required=True)
+    signer.add_argument("--signing-key", type=Path, help="Ed25519-PEM für lokale Testfeeds")
+    signer.add_argument("--sparkle", type=Path, help="Sparkles sign_update auf dem Release-Mac")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--openssl", default="openssl")
     args = parser.parse_args()
@@ -61,11 +65,17 @@ def main():
     target = args.output.resolve()
     if target.exists():
         parser.error("Für den neuen Feed ein freies Ausgabeverzeichnis angeben.")
-    public_key = subprocess.check_output(
-        [args.openssl, "pkey", "-in", str(args.signing_key), "-pubout", "-outform", "DER"]
-    )
-    # SubjectPublicKeyInfo mit Ed25519-OID und 32 öffentlichen Schlüsselbytes.
     prefix = bytes.fromhex("302a300506032b6570032100")
+    if args.sparkle:
+        expected = f"https://github.com/DanielMuellerIR/mucke_baby/releases/download/v{version}/{args.installer.name}"
+        if args.url != expected:
+            parser.error("Produktivsignaturen sind auf das zugehörige GitHub-Release beschränkt.")
+        plist = plistlib.loads((model.parents[1] / "Resources/Info.plist").read_bytes())
+        public_key = prefix + base64.b64decode(plist["SUPublicEDKey"], validate=True)
+    else:
+        public_key = subprocess.check_output(
+            [args.openssl, "pkey", "-in", str(args.signing_key), "-pubout", "-outform", "DER"]
+        )
     if not public_key.startswith(prefix) or len(public_key) != len(prefix) + 32:
         parser.error("Der Windows-Feed benötigt einen Ed25519-Schlüssel.")
 
@@ -75,13 +85,25 @@ def main():
         payload = staging / "windows-x64.json"
         signature = staging / "windows-x64.json.sig"
         payload.write_bytes(encoded)
+        if args.sparkle:
+            signed = subprocess.check_output(
+                [str(args.sparkle), "--account", "io.github.danielmuellerir.muckebaby", "-p", str(payload)]
+            )
+            signature.write_bytes(base64.b64decode(signed.strip(), validate=True))
+        else:
+            subprocess.run(
+                [args.openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(args.signing_key),
+                 "-in", str(payload), "-out", str(signature)], check=True,
+            )
+        if signature.stat().st_size != 64 or payload.read_bytes() != encoded:
+            parser.error("Signatur oder signierter Inhalt hat ein unerwartetes Format.")
+        # Unabhängig vom Signierwerkzeug mit dem in der App erwarteten Schlüssel prüfen.
+        keyfile = Path(temp) / "public.der"
+        keyfile.write_bytes(public_key)
         subprocess.run(
-            [args.openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(args.signing_key),
-             "-in", str(payload), "-out", str(signature)],
-            check=True,
+            [args.openssl, "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
+             "-inkey", str(keyfile), "-in", str(payload), "-sigfile", str(signature)], check=True,
         )
-        if signature.stat().st_size != 64:
-            parser.error("OpenSSL lieferte keine gültige Ed25519-Signaturlänge.")
         staging.rename(target)
     print(f"Öffentlicher Prüfschlüssel (hex): {public_key[len(prefix):].hex()}")
 

@@ -18,8 +18,10 @@ The interface is available in German and English. The iPhone sibling is [Baby, M
 Build the [Windows port](docs/windows.md) from source with
 `./build-windows.ps1`. It includes all seven themes, visualizers, stations
 and history, recording and export, timeshift for verified formats, media
-controls and a command-line client. A signed update channel can be configured
-at build time. There is no public Windows download yet.
+controls and a command-line client. [Release builds](windows/packaging/README.md)
+check the signed update feed on startup and every 24 hours. You can turn off
+automatic checks or use **Help → Check for updates** at any time.
+Installation requires your approval. There is no public Windows download yet.
 
 ## Linux
 

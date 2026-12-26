@@ -21,7 +21,10 @@ Der projektspezifische Schlüssel liegt lokal im Login-Schlüsselbund des
 Release-Rechners unter dem Sparkle-Account
 `io.github.danielmuellerir.muckebaby`. Nur sein
 öffentlicher Gegenpart steht als `SUPublicEDKey` in `Resources/Info.plist`.
-Jede App hat ihr eigenes Schlüsselpaar; Schlüssel nie zwischen Projekten teilen.
+Der [Windows-Kanal](../windows/packaging/README.md) derselben App nutzt
+dieses Schlüsselpaar ebenfalls. Er signiert seine JSON-Datei lokal.
+Ein Schlüsselwechsel betrifft beide Plattformen. Andere Projekte verwenden
+eigene Schlüssel.
 
 ## Einmalige GitHub-Einrichtung (erledigt 2026-07-17)
 
@@ -55,15 +58,19 @@ Jede App hat ihr eigenes Schlüsselpaar; Schlüssel nie zwischen Projekten teile
    Für ein gemeinsames Release auf macOS `./release.sh --publish --draft`
    ausführen. Der Befehl erzeugt den GitHub-Entwurf mit dem DMG. Auf Linux
    `./release.sh` ausführen, um das Archiv und `SHA256SUMS` lokal zu bauen.
-   Beide geprüften Linux-Dateien zum Entwurf hinzufügen und ihn anschließend
-   veröffentlichen. Bei einem bereits vorhandenen Entwurf den Quellstand
+   Beide geprüften Linux-Dateien zum Entwurf hinzufügen. Erst veröffentlichen,
+   wenn alle vorgesehenen Plattformen vollständig sind. Bei einem bereits
+   vorhandenen Entwurf den Quellstand
    des Tags und die hochgeladenen Dateien prüfen, fehlende Dateien ergänzen
    und den bestehenden Entwurf fertigstellen.
-4. `.github/workflows/publish-appcast.yml` läuft beim Veröffentlichen des
-   Releases: lädt dieses DMG, holt die gepinnten Sparkle-Werkzeuge
-   (SHA-256-geprüft, derselbe Pin wie `build.sh`), erzeugt mit
-   `generate_appcast` einen signierten Feed (Schlüssel via stdin aus dem
-   Secret), bettet die Release Notes ein und deployt `appcast.xml` über Pages.
+4. Für Windows die geprüften drei Dateien nach der [Paket-Anleitung](../windows/packaging/README.md)
+   vor Veröffentlichung zum Release-Entwurf hinzufügen. Bei jedem stabilen
+   Release wählt `.github/workflows/publish-appcast.yml` unabhängig die
+   jeweils höchste veröffentlichte Version mit DMG und mit Windows-Setup.
+   Der Workflow verifiziert das signierte Windows-Dateipaar und die EXE,
+   erzeugt den Sparkle-Appcast mit dem gepinnten `generate_appcast` und dem
+   vorhandenen Actions-Secret über stdin und stellt beide Kanäle gemeinsam
+   auf Pages bereit. Ein unvollständiges neues Windows-Paket stoppt den Lauf.
 5. Workflow und anschließend
    `https://danielmuellerir.github.io/mucke_baby/appcast.xml` prüfen. Im
    App-Menü **„Nach Updates suchen …"** muss eine ältere, signiert installierte
@@ -73,7 +80,8 @@ Jede App hat ihr eigenes Schlüsselpaar; Schlüssel nie zwischen Projekten teile
    Vorgängerversionen ohne Sparkle taugen nicht als Testkandidat.
 
 Der Workflow kann für ein bereits veröffentlichtes Tag manuell gestartet werden
-(`workflow_dispatch`, Input `tag`). Er erwartet genau ein `*.dmg` im Release.
+(`workflow_dispatch`, Input `tag`). Das Tag bestätigt den Anlass des Laufs.
+Auch bei einem älteren Tag wird die höchste stabile Version je Plattform gewählt.
 Das ist der bewusste Ausnahmeweg, wenn das hochgeladene DMG unverändert bleibt
 und allein der Feed fehlt oder veraltet ist — etwa weil der automatische Lauf
 beim Veröffentlichen fehlgeschlagen ist. Er ersetzt nicht den Versions-Bump für

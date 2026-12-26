@@ -1,5 +1,9 @@
 #include "../updatefeed.h"
 
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -32,7 +36,31 @@ struct TestKey {
     }
 };
 
-int main() {
+// Optionale Releaseprüfung mit dem tatsächlich einkompilierten Schlüssel und
+// dem auf dem Mac signierten Dateipaar. Das Setup wird nur gelesen.
+void verifyRelease(const QDir &directory) {
+    QFile feed(directory.filePath("windows-x64.json"));
+    QFile signature(directory.filePath("windows-x64.json.sig"));
+    require(feed.open(QIODevice::ReadOnly) && signature.open(QIODevice::ReadOnly), "missing feed files");
+    const auto release = verifyFeed(feed.read(maximumFeedBytes + 1), signature.read(signatureBytes + 1),
+                                    configuredFeed());
+    require(release.has_value(), "release rejected by configured Windows client");
+    const auto filename = QStringLiteral("MuckeBaby-%1-windows-x64.exe").arg(release->version);
+    QFile installer(directory.filePath(filename));
+    require(release->url.fileName() == filename && installer.open(QIODevice::ReadOnly)
+            && installer.size() == release->size, "unexpected installer");
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    require(hash.addData(&installer) && hash.result() == release->sha256, "installer hash mismatch");
+    std::cout << "Configured Windows client verified release " << release->version.toStdString() << '\n';
+}
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    if (argc != 1) {
+        require(argc == 3 && app.arguments().at(1) == "--release", "usage: updatefeed_test [--release DIR]");
+        verifyRelease(QDir(app.arguments().at(2)));
+        return 0;
+    }
     require(sodium_init() >= 0, "libsodium");
     const TestKey key;
     const TestKey other;

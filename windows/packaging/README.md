@@ -49,7 +49,74 @@ Gemeinsame Nutzerdaten werden nicht zurückgesetzt. Vor einem Release mit
 neuem Datenformat muss dessen Verträglichkeit mit der Vorversion geprüft
 werden.
 
-## Feed bauen
+## Windows-Release erstellen
+
+Die drei eigenen Programme und das Setup verwenden Authenticode. Für lokale
+Builds kann ein kostenloses selbstsigniertes Zertifikat verwendet werden.
+Windows vertraut diesem Herausgeber nicht automatisch und kann den Start
+warnend unterbrechen oder blockieren. Auf den Zielrechnern wird kein
+Stammzertifikat installiert. Der unabhängige Schutz für Updates ist die
+Ed25519-Signatur des Feeds.
+
+1. Einmalig auf dem Windows-Buildrechner ein Zertifikat im persönlichen
+   Speicher des Computers anlegen. Dafür ist eine administrative PowerShell
+   nötig. Den angezeigten öffentlichen Fingerabdruck für Folgebuilds verwenden.
+   Der private Schlüssel bleibt auf dem Rechner.
+
+   ```powershell
+   $cert = New-SelfSignedCertificate -Subject 'CN=Mucke Baby Open Source' `
+       -FriendlyName 'Mucke Baby Windows Authenticode' -Type CodeSigningCert `
+       -CertStoreLocation Cert:\LocalMachine\My -KeyAlgorithm RSA -KeyLength 3072 `
+       -HashAlgorithm SHA256 -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddYears(5)
+   $cert.Thumbprint
+   ```
+
+2. Aus dem geprüften Quellstand im Projektordner bauen. Das Windows SDK
+   liefert SignTool. Der Release-Build übernimmt die Basisadresse und den
+   öffentlichen Schlüssel aus `Resources/Info.plist`. Die Tests müssen bestehen.
+   Das Setup liegt anschließend unter `build/windows/setup`. Die letzte Zeile
+   nennt seinen SHA-256-Wert. Bei einem Fehler keine teilweise signierten
+   Dateien weiterverwenden.
+
+   ```powershell
+   .\release-windows.ps1 -Iscc 'C:\Pfad\zu\ISCC.exe' -CertificateThumbprint $cert.Thumbprint
+   ```
+
+3. Das Setup auf den Release-Mac übertragen. Dort aus demselben Quellstand
+   mit Python 3.11+, OpenSSL 3 und dem von `build.sh` geprüften Sparkle 2.9.4
+   das lokale Paket erstellen. Den SHA-256-Wert vom Buildrechner übergeben.
+
+   ```sh
+   ./release-windows.sh "$setup" "$sha256" "$notes"
+   ```
+
+   `sign_update` signiert die JSON-Bytes über den [Sparkle-Schlüssel im
+   Schlüsselbund](../../docs/sparkle-release.md). Der private Schlüssel muss
+   dafür weder exportiert noch nach Windows übertragen werden. Das Skript
+   prüft die Signatur mit dem öffentlichen Schlüssel der App und legt die
+   drei Dateien in `build/windows-release/v<VERSION>` ab. Vor der Weitergabe
+   das Verzeichnis auf dem Windows-Buildrechner mit
+   `build\windows\build\updatefeed_test.exe --release <Verzeichnis>` prüfen.
+   Dafür müssen die Qt-DLLs im Suchpfad liegen.
+
+4. Vor der öffentlichen Freigabe den ersten Start ohne Entwicklungsumgebung,
+   die öffentliche Senderliste, Lizenztexte und korrespondierenden Quellen
+   prüfen. Im Downloadhinweis auf die Selbstsignatur hinweisen. Erst nach
+   Freigabe `./release-windows.sh --upload-draft` für einen vorhandenen,
+   zum lokalen Commit passenden GitHub-Entwurf mit Tag `v<VERSION>` verwenden.
+   Der Befehl überprüft das Paket erneut, überschreibt keine Assets und
+   veröffentlicht den Entwurf nicht. Bei einem Teilfehler die Dateien im
+   Entwurf einzeln abgleichen und nur fehlende Assets ergänzen.
+
+5. Nach Veröffentlichung des vollständigen Entwurfs stellt der
+   [Pages-Workflow](../../.github/workflows/publish-appcast.yml) beide Feeds
+   gemeinsam bereit. Ein reines Windows-Release behält die höchste stabile
+   DMG-Version im macOS-Feed. Die EXE muss einschließlich aller Umleitungen
+   über die im Release-Build erlaubten GitHub-Hosts erreichbar sein.
+   Die automatische Suche mit einer älteren konfigurierten Installation
+   sowie den Wechsel während einer Aufnahme prüfen.
+
+## Eigener Testfeed
 
 Die App benötigt den absoluten HTTPS-Feed unter
 `MUCKE_WINDOWS_FEED_URL` und den 32 Byte langen öffentlichen Ed25519-Schlüssel
@@ -85,8 +152,9 @@ Schlüssel abgesicherte Übergangsversion vorbereiten.
 Der Dialog bietet die Installation zum nächsten regulären Appstart an.
 Beim Beenden der App darf ein gestartetes Setup fertig arbeiten. Ein späterer
 Updatecheck entfernt den zurückgelassenen Download, sobald der Setup-Prozess
-beendet ist. Ein direkter Neustart aus dem Dialog setzt eine gemeinsame Sperrabfrage für
-laufende Aufnahmen, Exporte und ungespeicherte Eingaben voraus.
+beendet ist. **Jetzt neu starten** prüft laufende Aufnahmen, Exporte,
+Vorschauen, zeitversetzte Wiedergabe und offene modale Dialoge. Der Helfer
+wartet auf das Ende von App und Starter und öffnet dasselbe Datenprofil.
 
 ## Prüfen
 

@@ -1,15 +1,13 @@
-# Sparkle-Appcast auf GitHub Pages veroeffentlichen (Ablauf: docs/sparkle-release.md).
+# Updatefeeds auf GitHub Pages veröffentlichen (Ablauf: docs/sparkle-release.md).
 #
-# Laeuft fuer Releases mit DMG (oder manuell fuer ein solches Tag):
-# holt das Release-DMG, signiert den Feed mit dem Ed25519-Schluessel aus dem
-# Actions-Secret SPARKLE_PRIVATE_KEY und deployt appcast.xml nach Pages.
-# Die App (SUFeedURL) prueft genau diese URL.
+# Jede Veröffentlichung wählt für macOS und Windows unabhängig das neueste
+# stabile Release mit den passenden Assets. Beide Feeds kommen in dasselbe
+# Pages-Artefakt, weil ein Deployment den bisherigen Inhalt ersetzt.
 #
-# Anders als stille_post baut dieses Repo ohne SwiftPM — generate_appcast kommt
-# deshalb aus der offiziellen Sparkle-Binaerdistribution, exakt gepinnt und
-# SHA-256-geprueft (derselbe Pin wie in build.sh).
+# generate_appcast stammt aus der offiziellen Sparkle-Binärdistribution und
+# wird über denselben SHA-256-Pin wie in build.sh geprüft.
 
-name: Sparkle-Appcast veröffentlichen
+name: Updatefeeds veröffentlichen
 
 on:
   release:
@@ -17,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Bereits veröffentlichtes Release-Tag, zum Beispiel v1.8.0
+        description: Bereits veröffentlichtes stabiles Release-Tag, zum Beispiel v1.10.19
         required: true
         type: string
 
@@ -26,43 +24,19 @@ permissions:
   pages: write
   id-token: write
 
-# Kein cancel-in-progress: ein halb deployter Feed waere schlimmer als warten.
+# Für alle Release-Plattformen und manuelle Läufe gemeinsam serialisieren.
 concurrency:
   group: sparkle-appcast
   cancel-in-progress: false
 
 jobs:
-  release-platform:
-    runs-on: ubuntu-24.04
-    outputs:
-      has_dmg: ${{ steps.assets.outputs.has_dmg }}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
-    steps:
-      - name: Release-Plattform prüfen
-        id: assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          count=$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name | select(endswith(".dmg"))] | length')
-          case "$count" in
-            0) echo 'has_dmg=false' >> "$GITHUB_OUTPUT"
-               echo 'Kein macOS-DMG: der vorhandene Sparkle-Feed bleibt erhalten.' ;;
-            1) echo 'has_dmg=true' >> "$GITHUB_OUTPUT" ;;
-            *) echo 'FEHLER: Mehrere DMGs im Release.' >&2; exit 1 ;;
-          esac
-
-  appcast:
-    needs: release-platform
-    if: needs.release-platform.outputs.has_dmg == 'true'
+  feeds:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
     runs-on: macos-15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
       # Gepinnte Sparkle-Werkzeuge — bei einem Upgrade zusammen mit build.sh
       # aktualisieren (URL und Hash immer gemeinsam).
       SPARKLE_VERSION: "2.9.4"
@@ -71,28 +45,32 @@ jobs:
     steps:
       - name: Quelltext auschecken
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
 
-      - name: GitHub Pages vorbereiten
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
-
-      - name: Release-DMG und Release Notes laden
+      - name: OpenSSL 3 zur Prüfung des Windows-Feeds bereitstellen
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p update site
-          gh release download "$RELEASE_TAG" --pattern '*.dmg' --dir update
-
-          shopt -s nullglob
-          dmgs=(update/*.dmg)
-          if (( ${#dmgs[@]} != 1 )); then
-            echo "FEHLER: Release $RELEASE_TAG muss genau ein DMG enthalten." >&2
-            exit 1
+          if ! brew list --versions openssl@3 >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
           fi
 
-          # Gleicher Basisname: generate_appcast ordnet die Markdown-Datei dem DMG zu.
-          gh release view "$RELEASE_TAG" --json body --jq .body > "${dmgs[0]%.dmg}.md"
+      - name: Stabile Releases auswählen und Update-Dateien prüfen
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl="$(brew --prefix openssl@3)/bin/openssl"
+          python3 windows/update/pages.py prepare --repository "$GITHUB_REPOSITORY" \
+            --trigger "$TRIGGER_TAG" --site site --update update --openssl "$openssl" >> "$GITHUB_OUTPUT"
 
       - name: Sparkle-Werkzeuge laden (gepinnt)
+        if: steps.releases.outputs.mac_tag != ''
         shell: bash
         run: |
           set -euo pipefail
@@ -103,9 +81,11 @@ jobs:
           tar -xJf sparkle.tar.xz -C sparkle-dist
 
       - name: Signierten Appcast erzeugen
+        if: steps.releases.outputs.mac_tag != ''
         env:
           # Nur dieser Schritt darf den privaten Signierschluessel sehen.
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          MAC_TAG: ${{ steps.releases.outputs.mac_tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -126,18 +106,25 @@ jobs:
             --embed-release-notes \
             --maximum-versions 1 \
             --maximum-deltas 0 \
-            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/" \
+            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${MAC_TAG}/" \
             --link "https://github.com/${GITHUB_REPOSITORY}" \
             -o "$PWD/site/appcast.xml" \
             "$PWD/update"
 
           xmllint --noout site/appcast.xml
+          python3 windows/update/pages.py verify-appcast --path site/appcast.xml --tag "$MAC_TAG"
+
+      - name: GitHub Pages vorbereiten
+        if: steps.releases.outputs.mac_tag != '' || steps.releases.outputs.windows_tag != ''
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
 
       - name: Pages-Artefakt hochladen
+        if: steps.releases.outputs.mac_tag != '' || steps.releases.outputs.windows_tag != ''
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: site
 
-      - name: Appcast auf GitHub Pages veröffentlichen
+      - name: Updatefeeds auf GitHub Pages veröffentlichen
+        if: steps.releases.outputs.mac_tag != '' || steps.releases.outputs.windows_tag != ''
         id: deployment
         uses: actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128 # v5

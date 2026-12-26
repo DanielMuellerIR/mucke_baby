@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Root, [string]$Iscc)
+param([Parameter(Mandatory)][string]$Root, [string]$Iscc, [string]$CertificateThumbprint)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Root = [IO.Path]::GetFullPath($Root)
@@ -12,7 +12,7 @@ $licenses = "$runtime\licenses"
 New-Item $licenses,"$runtime\translations" -ItemType Directory -Force | Out-Null
 Copy-Item "$build\MuckeBaby.exe","$build\mucke-baby.exe" $runtime
 & "$deps\qt\bin\windeployqt.exe" --release --no-compiler-runtime --no-translations --no-opengl-sw `
-    --no-system-d3d-compiler --exclude-plugins qopensslbackend,qdirect2d "$runtime\MuckeBaby.exe"
+    --no-system-d3d-compiler --no-system-dxc-compiler --exclude-plugins qopensslbackend,qdirect2d "$runtime\MuckeBaby.exe"
 if ($LASTEXITCODE) { throw 'Qt konnte nicht bereitgestellt werden.' }
 Copy-Item "$deps\qt\translations\qtbase_de.qm" "$runtime\translations"
 Set-Content "$runtime\qt.conf" "[Paths]`nPrefix=.`nPlugins=.`nTranslations=translations" -Encoding ascii
@@ -29,6 +29,14 @@ Copy-Item "$deps\ffmpeg\bin\ffmpeg.exe","$deps\ffmpeg\bin\ffprobe.exe" $runtime
 Copy-Item "$repo\LICENSE","$repo\THIRD-PARTY.md","$repo\linux\resources\fonts\OFL.txt" $licenses
 Copy-Item "$deps\vlc\COPYING.txt" "$licenses\VLC.txt"
 Copy-Item "$deps\ffmpeg\LICENSE.txt" "$licenses\FFmpeg.txt"
+Copy-Item "$deps\vlc\AUTHORS.txt","$deps\vlc\THANKS.txt" $licenses
+Copy-Item "$deps\qt\sbom\*.cdx.json","$repo\windows\dependencies.json" $licenses
+& "$runtime\ffmpeg.exe" -hide_banner -buildconf 2>&1 | ForEach-Object { $_.ToString() } |
+    Set-Content "$licenses\FFmpeg-buildconf.txt" -Encoding utf8
+if ($LASTEXITCODE) { throw 'FFmpeg-Buildoptionen fehlen.' }
+if ((Get-FileHash "$runtime\Qt6Core.dll").Hash -ne (Get-FileHash "$deps\qt\bin\Qt6Core.dll").Hash) {
+    throw 'Qt6Core wurde beim Paketieren verändert.'
+}
 foreach ($text in 'ISC-sodium.txt','MIT-json.txt','GPL-3.0.txt','LGPL-3.0.txt') {
     Copy-Item "$Root\cache\$text" $licenses
 }
@@ -37,6 +45,14 @@ foreach ($file in 'platforms\qwindows.dll','tls\qschannelbackend.dll','Qt6Widget
     if (!(Test-Path -LiteralPath "$runtime\$file" -PathType Leaf)) { throw "Paketbestandteil fehlt: $file" }
 }
 if (Get-ChildItem $runtime -Recurse -File -Filter 'seed-stations.json') { throw 'Private Senderliste im Paket.' }
+$launcher = "$build\MuckeBabyLauncher.exe"
+if ($CertificateThumbprint) {
+    # Nur Paketkopien signieren, nie Eingabedateien des inkrementellen Builds.
+    $launcher = "$runtime-launcher.exe"
+    Copy-Item "$build\MuckeBabyLauncher.exe" $launcher
+    & "$PSScriptRoot\sign.ps1" -Thumbprint $CertificateThumbprint -Files @(
+        "$runtime\MuckeBaby.exe", "$runtime\mucke-baby.exe", $launcher)
+}
 $inventory = Get-ChildItem $runtime -File -Recurse | Sort-Object FullName | ForEach-Object {
     $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
     "$hash  $([IO.Path]::GetRelativePath($runtime, $_.FullName))"
@@ -44,6 +60,6 @@ $inventory = Get-ChildItem $runtime -File -Recurse | Sort-Object FullName | ForE
 Set-Content "$runtime.sha256" $inventory -Encoding utf8
 Write-Output "Laufzeitverzeichnis $runtime"
 if ($Iscc) {
-    & "$PSScriptRoot\build-installer.ps1" -RuntimeDir $runtime -LauncherExe "$build\MuckeBabyLauncher.exe" `
-        -OutputDir "$Root\setup" -Iscc $Iscc
+    & "$PSScriptRoot\build-installer.ps1" -RuntimeDir $runtime -LauncherExe $launcher `
+        -OutputDir "$Root\setup" -Iscc $Iscc -CertificateThumbprint $CertificateThumbprint
 }

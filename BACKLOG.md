@@ -6,10 +6,13 @@
   und Wechsel zwischen Monitoren mit verschiedener Skalierung abnehmen.
   Den visuellen Vergleich aller Themes mit der aktuellen macOS-Version
   abschließen. [Windows-Prüfungen](docs/windows.md)
-- Vor einer Windows-Veröffentlichung Endpoint und separaten Signaturschlüssel
-  festlegen, Schlüsselwechsel und tatsächliches Versionsupdate erproben,
-  Herausgebersignatur und Lizenz-/Quellpakete prüfen. Ein direkter Neustart
-  aus dem Updatedialog ist noch offen. [Windows-Updates](windows/packaging/README.md)
+- Vor dem öffentlichen Windows-Release korrespondierende Quellpakete und
+  Weiterverteilungsrechte für die tatsächlich ausgelieferten Fremdkomponenten
+  abschließen. Für die kostenlose Selbstsignatur die fehlende öffentliche
+  Vertrauenskette beim Download nennen. Den gemeinsamen Pages-Lauf nach
+  Freigabe und das erste öffentliche Folgeupdate einschließlich der GitHub-
+  Weiterleitungen prüfen. Die Umstellung auf einen neuen gemeinsamen
+  Signaturschlüssel vor einer Rotation proben. [Windows-Updates](windows/packaging/README.md)
 
 - Codecabhängige Aufnahme, M4A-Export, Zeitversatz und Musikerkennung auf
   macOS 14.2 prüfen. Die vorhandenen kontrollierten Codec- und GUI-Fixtures

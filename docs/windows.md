@@ -66,13 +66,21 @@ Das Setup verändert den Suchpfad nicht.
 
 ## Updates
 
+Der [Release-Build](../windows/packaging/README.md) verwendet denselben
+öffentlichen Ed25519-Schlüssel wie Sparkle unter macOS. Als Adresse des Windows-Feeds
+ist `https://danielmuellerir.github.io/mucke_baby/windows-x64.json` vorgesehen.
+Wer eine ältere Version ohne Kanal installiert hat, muss das erste
+konfigurierte Setup einmal von Hand ausführen.
+
 Für einen eigenen Windows-Kanal beim Build `-FeedUrl`, `-FeedPublicKey`
 und bei Bedarf `-DownloadHosts` angeben. Ohne Konfiguration bleibt der
-Kanal aus. Konfigurierte Builds prüfen beim Start, solange die Einstellung
-aktiv ist. Der manuelle Aufruf liegt im Hilfemenü. Der Dialog prüft die
+Kanal aus. Bei aktivierter Suche prüft die App beim Start und alle
+24 Stunden im laufenden Betrieb. Der manuelle Aufruf liegt im Hilfemenü. Der Dialog prüft die
 Ed25519-Signatur des Feeds, Produkt, Plattform, Version, Downloadziel, Größe
 und SHA-256. Erst nach Zustimmung lädt er das Setup. Die neue Version wird
-beim nächsten regulären Start aktiviert. Bei einem fehlgeschlagenen Start
+beim nächsten regulären Start aktiviert. Über **Jetzt neu starten** kannst
+du direkt wechseln, sobald Aufnahmen, Exporte, Vorschauen, zeitversetzte
+Wiedergabe und offene Bearbeitungsdialoge abgeschlossen sind. Bei einem fehlgeschlagenen Start
 bleibt eine zuvor bestätigte Version verfügbar. Der Windows-Kanal ist vom
 macOS-Appcast unabhängig. Details zu [Setup und Feed](../windows/packaging/README.md)
 sowie [Lizenzen](../THIRD-PARTY.md).

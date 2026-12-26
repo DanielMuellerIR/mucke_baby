@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$RuntimeDir,
     [Parameter(Mandatory)][string]$LauncherExe,
     [Parameter(Mandatory)][string]$OutputDir,
-    [Parameter(Mandatory)][string]$Iscc
+    [Parameter(Mandatory)][string]$Iscc,
+    [string]$CertificateThumbprint
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -17,6 +18,12 @@ if (!(Test-Path -LiteralPath (Join-Path $runtime 'MuckeBaby.exe') -PathType Leaf
     throw 'Das Laufzeitpaket enthält MuckeBaby.exe nicht.'
 }
 $output = [System.IO.Path]::GetFullPath($OutputDir)
+$setup = Join-Path $output "MuckeBaby-$version-windows-x64.exe"
+if ($CertificateThumbprint -and (Test-Path -LiteralPath $setup)) { throw "Setup existiert bereits: $setup" }
 & $Iscc "/DBuildVersion=$version" "/DRuntimeDir=$runtime" "/DLauncherExe=$launcher" `
     "/DOutputDir=$output" (Join-Path $PSScriptRoot 'MuckeBaby.iss')
 if ($LASTEXITCODE -ne 0) { throw "ISCC ist mit Exitcode $LASTEXITCODE fehlgeschlagen." }
+if ($CertificateThumbprint) {
+    & "$PSScriptRoot\sign.ps1" -Thumbprint $CertificateThumbprint -Files $setup
+    (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+}

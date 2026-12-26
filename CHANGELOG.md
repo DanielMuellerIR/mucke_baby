@@ -12,8 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Windows 11 x64 erhält einen Qt-/libVLC-Player mit sieben Themes,
   prozessbezogener Audioanalyse, Sendern, Verlauf, Aufnahme, M4A-Export,
   geprüftem Zeitversatz, Mediensteuerung und Kommandozeile.
-- Das Windows-Setup installiert pro Benutzer. Ein konfigurierbarer,
-  signierter Updatekanal bereitet neue Versionen beim laufenden Betrieb vor.
+- Das Windows-Setup installiert pro Benutzer. Die App prüft beim Start und
+  alle 24 Stunden den signierten Windows-Feed. Nach Bestätigung kann sie
+  das Update während einer Aufnahme vorbereiten. Der direkte Neustart
+  wartet, bis die Aufnahme oder ein laufender Export beendet ist.
 - Linux und Windows teilen die Qt-Oberfläche, einschließlich Schnellauswahl,
   Tests für schmale Fenster und isolierter Screenshot-Profile.
 

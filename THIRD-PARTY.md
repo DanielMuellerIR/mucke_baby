@@ -54,18 +54,25 @@ Die Lizenztexte liegen im Unterordner `licenses` jeder Version.
   DLLs verwendet. [Qt Base](https://code.qt.io/cgit/qt/qtbase.git/?h=v6.12.1)
   und [Übersetzungen](https://code.qt.io/cgit/qt/qttranslations.git/?h=v6.12.1)
   stehen unter anderem unter der LGPL-3.0 zur Verfügung.
+  Der Ordner `licenses` enthält die CycloneDX-Komponentenlisten des Qt-Builds
+  mit Hinweisen zu Drittbibliotheken. Die DLLs können durch kompatible eigene
+  Versionen ersetzt werden.
 - [libVLC 3.0.24](https://download.videolan.org/pub/videolan/vlc/3.0.24/)
   und libvlccore bleiben dynamisch austauschbar. Das VideoLAN-Paket enthält
   auch Plugins mit eigenen Lizenzbedingungen, darunter GPL-Komponenten.
+  [Quellarchiv und Signaturen](https://download.videolan.org/pub/videolan/vlc/3.0.24/).
+  Das Setup enthält auch die Autorenliste und Danksagungen von VideoLAN.
 - FFmpeg und FFprobe laufen als separate Programme. Der verwendete
   [Windows-LGPL-Build](https://github.com/FFmpeg-Builds/FFmpeg-Builds)
   beruht auf [FFmpeg](https://github.com/FFmpeg/FFmpeg/commit/aa9f7a5289).
+  Die [Build-Rezepte](https://github.com/FFmpeg-Builds/FFmpeg-Builds/commit/a205323295fe2ab7b3b7c459c73cd5b025fdce48)
+  und die im Paket enthaltene Datei `FFmpeg-buildconf.txt` beschreiben die Konfiguration.
 - [libsodium 1.0.23](https://github.com/jedisct1/libsodium/tree/1.0.23-RELEASE)
   wird für die Ed25519-Prüfung statisch eingebunden (ISC).
   [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0)
   wird als Header eingebunden (MIT).
 - Das Paket enthält die benötigten x64-Laufzeitdateien der Microsoft C++-
-  Werkzeuge sowie von Qt bereitgestellte DirectX-Komponenten. Vor einer
+  Werkzeuge. Die Systemcompiler für DirectX werden nicht mitgeliefert. Vor einer
   Weitergabe sind die zugehörigen Weiterverteilungsrechte und Hinweise
   sowie die vollständigen korrespondierenden Quellen aller betroffenen
   Komponenten einschließlich Plugins und Buildoptionen bereitzustellen.

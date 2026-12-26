@@ -3,6 +3,7 @@
 param(
     [string]$Root = (Join-Path $PSScriptRoot 'build/windows'),
     [string]$Iscc,
+    [string]$CertificateThumbprint,
     [switch]$Offline,
     [switch]$SkipTests,
     [string]$FeedUrl = '',
@@ -44,7 +45,7 @@ try {
         & ctest --test-dir $build --output-on-failure --timeout 120
         if ($LASTEXITCODE) { throw 'Windows-Tests fehlgeschlagen.' }
     }
-    & "$PSScriptRoot\windows\packaging\runtime.ps1" -Root $Root -Iscc $Iscc
+    & "$PSScriptRoot\windows\packaging\runtime.ps1" -Root $Root -Iscc $Iscc -CertificateThumbprint $CertificateThumbprint
 } finally {
     $env:PATH = $originalPath
 }

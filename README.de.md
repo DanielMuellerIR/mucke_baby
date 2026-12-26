@@ -18,8 +18,11 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar. Der iPhone-Ableger hei�
 Der [Windows-Port](docs/windows.md) lässt sich aus dem Quellcode mit
 `./build-windows.ps1` bauen. Er umfasst die sieben Themes, Visualizer,
 Sender und Verlauf, Aufnahme und Export, Zeitversatz für geprüfte Formate,
-Mediensteuerung und eine Konsole. Ein signierter Updatekanal kann beim Build
-konfiguriert werden. Es gibt noch keinen öffentlichen Windows-Download.
+Mediensteuerung und eine Konsole. Die [Release-Version](windows/packaging/README.md)
+prüft beim Start und alle 24 Stunden den signierten Updatefeed. Du kannst
+die automatische Suche abschalten oder unter **Hilfe → Nach Updates suchen**
+selbst starten. Die Installation beginnt erst nach deiner Bestätigung.
+Es gibt noch keinen öffentlichen Windows-Download.
 
 ## Linux
 
