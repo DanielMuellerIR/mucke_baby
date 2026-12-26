@@ -7,7 +7,7 @@
 #include <QDir>
 #include <QDate>
 #ifdef Q_OS_WIN
-#include <windows.h>
+#include "../../windows/storage/ntfsfiles.h"
 #else
 #include <unistd.h>
 #endif
@@ -305,6 +305,34 @@ int main(int argc, char **argv) {
             s.name = "Must not replace identical bytes";
             check(!recovered.saveStation(s) && read(index) == current && read(index + ".original") == current,
                   "same bytes at a different file identity cannot be replaced");
+        }
+        {
+            const auto directory = tmp.filePath("locked-previous");
+            const auto current = directory + "/library.json";
+            const auto previous = directory + "/.mucke-library.json.previous";
+            check(QDir().mkpath(directory), "create locked predecessor fixture");
+            write(current, bytes(DataTest::emptyLibrary()));
+            s.name = "Readable current";
+            {
+                LibraryStore writer(directory);
+                check(writer.load() && writer.saveStation(s), "seed current library and previous generation");
+            }
+            const auto currentBytes = read(current);
+            const auto previousBytes = read(previous);
+            auto root = Ntfs::Directory::open(directory.toStdWString());
+            auto locked = root.openFile(L".mucke-library.json.previous", GENERIC_READ, 0, OPEN_EXISTING);
+            check(bool(locked), "open previous generation without read sharing");
+            LibraryStore reader(directory);
+            check(reader.load() && reader.stations().size() == 1
+                      && reader.stations().first().name == "Readable current",
+                  "locked previous generation does not block the valid current library");
+            s.name = "Must not replace locked previous";
+            check(!reader.saveStation(s) && read(current) == currentBytes,
+                  "saving with no verified previous identity preserves the current library");
+            locked.reset();
+            check(!reader.saveStation(s) && read(current) == currentBytes && read(previous) == previousBytes,
+                  "unlocking alone does not permit replacing an unverified previous generation");
+            check(reader.load() && reader.saveStation(s), "reload verifies the previous generation and permits rotation");
         }
 #endif
         {

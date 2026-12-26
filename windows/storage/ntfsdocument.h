@@ -7,6 +7,27 @@ struct DocumentState {
     FileStamp previous;
 };
 
+namespace Detail {
+inline Handle openForRotation(const Directory &directory, std::wstring_view name, DWORD &error) {
+    // Fremde Leser dürfen offen bleiben, wenn sie das Umbenennen erlauben.
+    // Fremde Schreib- und Löschzugriffe bleiben während der Rotation gesperrt.
+    constexpr int retryCount = 3;
+    for (int attempt = 0;; ++attempt) {
+        auto file = directory.openFile(name, GENERIC_READ | DELETE, FILE_SHARE_READ, OPEN_EXISTING, &error);
+        if (file || error != ERROR_SHARING_VIOLATION || attempt == retryCount)
+            return file;
+        Sleep(15);
+    }
+}
+
+inline bool unlinkPrevious(HANDLE file) {
+    // Beim Schließen dieses Handles wird der Name frei. Offene Leser können
+    // ihre alte Datei bis zum Schließen ihres eigenen Handles weiter lesen.
+    FILE_DISPOSITION_INFO_EX info{FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS};
+    return regular(file) && SetFileInformationByHandle(file, FileDispositionInfoEx, &info, sizeof(info));
+}
+} // namespace Detail
+
 // Der aufrufende Store hält seine exklusive Instanzsperre. Die Vorgängerdatei
 // bleibt bei jedem Prozessabbruch zwischen den beiden Umbenennungen lesbar.
 inline bool replaceDocument(const Directory &directory, std::wstring_view name, std::wstring_view backup,
@@ -27,13 +48,14 @@ inline bool replaceDocument(const Directory &directory, std::wstring_view name, 
 
     Handle old;
     if (document.current) {
-        old = directory.openFile(name, GENERIC_READ | DELETE, 0, OPEN_EXISTING);
+        DWORD error = ERROR_SUCCESS;
+        old = Detail::openForRotation(directory, name, error);
         if (!(stamp(old.get()) == document.current))
             return abandon();
         if (document.previous) {
-            DWORD error = ERROR_SUCCESS;
-            auto previous = directory.openFile(backup, GENERIC_READ | DELETE, 0, OPEN_EXISTING, &error);
-            if (previous ? !(stamp(previous.get()) == document.previous) || !remove(previous.get()) : !absent(error))
+            auto previous = Detail::openForRotation(directory, backup, error);
+            if (previous ? !(stamp(previous.get()) == document.previous) || !Detail::unlinkPrevious(previous.get())
+                         : !absent(error))
                 return abandon();
             document.previous = {};
         }

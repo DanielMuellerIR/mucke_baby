@@ -2,6 +2,7 @@
 #include <winioctl.h>
 #include <filesystem>
 #include <iostream>
+#include <thread>
 
 using namespace Mucke::Ntfs;
 
@@ -154,6 +155,46 @@ bool test(const std::wstring &root, const wchar_t *ffprobe, const wchar_t *ffmpe
                     && std::string_view(priorBytes, sizeof(priorBytes)) == "two"
                     && std::string_view(latestBytes, sizeof(latestBytes)) == "xyz",
                 "last complete generation and previous generation contain exact data");
+
+    prior.reset();
+    latest.reset();
+    constexpr DWORD fullSharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    prior = directory.openFile(L"document.previous.json", GENERIC_READ, fullSharing, OPEN_EXISTING);
+    latest = directory.openFile(L"document.json", GENERIC_READ, fullSharing, OPEN_EXISTING);
+    ok &= check(prior && latest && commit("new"), "rotation allows live readers with full sharing");
+    ok &= check(prior && latest && readAll(prior.get(), priorBytes, sizeof(priorBytes))
+                    && readAll(latest.get(), latestBytes, sizeof(latestBytes))
+                    && std::string_view(priorBytes, sizeof(priorBytes)) == "two"
+                    && std::string_view(latestBytes, sizeof(latestBytes)) == "xyz",
+                "existing readers continue to see the old bytes after rotation");
+    prior.reset();
+    latest.reset();
+
+    auto blocker = directory.openRead(L"document.json");
+    DWORD sharingError = ERROR_SUCCESS;
+    const auto blocked = directory.openFile(L"document.json", GENERIC_READ | DELETE, FILE_SHARE_READ, OPEN_EXISTING,
+                                            &sharingError);
+    ok &= check(blocker && !blocked && sharingError == ERROR_SHARING_VIOLATION, "reader without delete sharing blocks rotation");
+    std::thread release([handle = std::move(blocker)]() mutable {
+        Sleep(25);
+        handle.reset();
+    });
+    auto retried = Detail::openForRotation(directory, L"document.json", sharingError);
+    release.join();
+    ok &= check(retried && sharingError == ERROR_SUCCESS && stamp(retried.get()) == document.current,
+                "retry accepts the same file after a short sharing conflict clears");
+    retried.reset();
+
+    auto writer = directory.openFile(L"document.previous.json", GENERIC_WRITE, fullSharing, OPEN_EXISTING);
+    ok &= check(writer && !commit("bad"), "open writer prevents rotation even when it shares all access");
+    writer.reset();
+    latest = directory.openRead(L"document.json");
+    prior = directory.openRead(L"document.previous.json");
+    ok &= check(latest && prior && readAll(latest.get(), latestBytes, sizeof(latestBytes))
+                    && readAll(prior.get(), priorBytes, sizeof(priorBytes))
+                    && std::string_view(latestBytes, sizeof(latestBytes)) == "new"
+                    && std::string_view(priorBytes, sizeof(priorBytes)) == "xyz",
+                "persistent conflict preserves both named generations");
 
     auto longPath = root;
     for (const wchar_t component : {L'a', L'b', L'c'}) {

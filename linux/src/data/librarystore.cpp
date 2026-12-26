@@ -224,20 +224,27 @@ class LibraryStore::Impl {
     QString path(const QString &name) const { return QDir(dir).filePath(name); }
     QByteArray read(const QString &name, qint64 limit = 16 * 1024 * 1024, bool remember = false) {
 #ifdef Q_OS_WIN
-        DWORD currentError = ERROR_SUCCESS, previousError = ERROR_SUCCESS;
+        DWORD currentError = ERROR_SUCCESS;
         const auto current = directory.openRead(name.toStdWString(), &currentError);
-        const auto previous = directory.openRead(previousName(name), &previousError);
-        const Ntfs::DocumentState state{Ntfs::stamp(current.get()), Ntfs::stamp(previous.get())};
-        require(current ? bool(state.current) : Ntfs::absent(currentError),
+        const auto currentStamp = Ntfs::stamp(current.get());
+        require(current ? bool(currentStamp) : Ntfs::absent(currentError),
                 "The data file could not be read.");
-        require(previous ? bool(state.previous) : Ntfs::absent(previousError),
-                "The previous data file could not be read.");
+        if (current && !remember)
+            return readNativeFile(current, currentStamp, limit);
+
+        DWORD previousError = ERROR_SUCCESS;
+        const auto previous = directory.openRead(previousName(name), &previousError);
+        const auto previousStamp = Ntfs::stamp(previous.get());
         if (remember)
-            documents.insert(name, state);
+            documents.insert(name, Ntfs::DocumentState{currentStamp, previousStamp});
+        // Ein momentan gesperrter Vorgänger hat keine bestätigte Identität.
+        // Der aktuelle Inhalt bleibt lesbar; die Rotation ersetzt den Vorgänger nicht.
         if (current)
-            return readNativeFile(current, state.current, limit);
+            return readNativeFile(current, currentStamp, limit);
+        require(previous ? bool(previousStamp) : Ntfs::absent(previousError),
+                "The previous data file could not be read.");
         if (previous)
-            return readNativeFile(previous, state.previous, limit);
+            return readNativeFile(previous, previousStamp, limit);
         return {};
 #else
         Q_UNUSED(remember);
