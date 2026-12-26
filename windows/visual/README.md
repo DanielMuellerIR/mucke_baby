@@ -33,6 +33,21 @@ die 64 PNGs samt Manifest bei der jeweils gestarteten Skalierung. Er nutzt
 temporäre Profile. Für Windows UI Automation, Monitorwechsel, Betriebssystem-
 Textskalierung und Audio braucht es einen echten Windows-Lauf.
 
+## UI Automation in der SSH-Sitzung
+
+```powershell
+powershell.exe -NoProfile -File .\windows\visual\uia-smoke.ps1 -Application C:\Pfad\mucke-baby.exe
+powershell.exe -NoProfile -File .\windows\visual\uia-smoke.ps1 -Application C:\Pfad\mucke-baby.exe -Theme stack
+```
+
+Der Test prüft die installierbare App mit dem Windows-Qt-Backend in einem
+temporären Profil. Er startet nur in einer unsichtbaren Window Station und
+bedient Elemente ausschließlich über UI Automation im gestarteten Prozess.
+Geprüft werden der Lautstärkesteller, die Schnellauswahl, Treffer und leere
+Suche, Abbrechen und normales Beenden. `-Theme stack` prüft den gezeichneten
+Drehregler. Fehlt der Qt-Provider im nichtinteraktiven Desktop, meldet der
+Test die Stelle, an der er keine zugänglichen Elemente mehr findet.
+
 ## Vergleich mit macOS
 
 Den Referenzlauf auf derselben Revision und in einem separaten Testkonto
