@@ -22,8 +22,8 @@ powershell -NoProfile -File windows/packaging/build-installer.ps1 `
 
 Der Build übernimmt die Produktversion aus `Sources/Models.swift`. Das Setup
 hat einen eigenen Windows-Entfernungseintrag. Die Deinstallation löscht die
-durch Setup installierten Dateien und den Installationszustand. Sie wartet
-darauf, dass die App regulär beendet wurde. Bibliothek, Verlauf, Aufnahmen
+durch Setup installierten Dateien und den Installationszustand. Dazu
+muss die App regulär beendet sein. Bibliothek, Verlauf, Aufnahmen
 und fremde Dateien bleiben erhalten. Ein bereits angelegter Versionsordner
 wird zum Schutz aktiver und vorbereiteter Installationen weder ersetzt noch
 gelöscht. Der stabile Starter bleibt über Updates erhalten. Änderungen an
