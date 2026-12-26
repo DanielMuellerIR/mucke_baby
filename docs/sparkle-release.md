@@ -109,3 +109,12 @@ für diesen Ablauf und isoliert auch den Preferences-Daemon nicht zuverlässig.
 Hinweis für Screenshot-/Testläufe: Mit gesetztem `MUCKE_SHOTS` startet der
 Updater nicht (kein Netz-Check, kein Dialog in den Theme-Fotos) — siehe
 `Sources/UpdaterController.swift`.
+
+Für ein Windows-Update bei unverändertem macOS-Release kann der manuelle
+Lauf den bestehenden Appcast auf Linux übernehmen. Dazu vorab Version,
+Downloadziel, Länge und Sparkle-Signatur des DMG gegen den öffentlichen
+App-Schlüssel prüfen. Den SHA-256-Wert der geprüften `appcast.xml` als
+`appcast_sha256` angeben. Der Lauf bricht bei geänderten Bytes, einem
+fehlenden Kanal oder einer abweichenden macOS-Version ab. Er übernimmt
+den Appcast unverändert und prüft das Windows-Paket wie im automatischen
+Lauf. Der Signierschritt für macOS entfällt.

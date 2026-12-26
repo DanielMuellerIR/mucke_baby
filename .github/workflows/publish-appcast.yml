@@ -18,6 +18,10 @@ on:
         description: Bereits veröffentlichtes stabiles Release-Tag, zum Beispiel v1.10.19
         required: true
         type: string
+      appcast_sha256:
+        description: Optional für Windows auf Linux. SHA-256 des geprüften, unveränderten macOS-Appcasts
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -32,7 +36,7 @@ concurrency:
 jobs:
   feeds:
     if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
-    runs-on: macos-15
+    runs-on: ${{ inputs.appcast_sha256 && 'ubuntu-24.04' || 'macos-15' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -50,6 +54,7 @@ jobs:
           persist-credentials: false
 
       - name: OpenSSL 3 zur Prüfung des Windows-Feeds bereitstellen
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
@@ -62,15 +67,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TRIGGER_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          APPCAST_SHA256: ${{ inputs.appcast_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
-          openssl="$(brew --prefix openssl@3)/bin/openssl"
+          openssl=openssl
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            openssl="$(brew --prefix openssl@3)/bin/openssl"
+          else
+            test -n "$APPCAST_SHA256"
+          fi
           python3 windows/update/pages.py prepare --repository "$GITHUB_REPOSITORY" \
-            --trigger "$TRIGGER_TAG" --site site --update update --openssl "$openssl" >> "$GITHUB_OUTPUT"
+            --trigger "$TRIGGER_TAG" --site site --update update --openssl "$openssl" \
+            --appcast-sha256 "$APPCAST_SHA256" >> "$GITHUB_OUTPUT"
 
       - name: Sparkle-Werkzeuge laden (gepinnt)
-        if: steps.releases.outputs.mac_tag != ''
+        if: runner.os == 'macOS' && steps.releases.outputs.mac_tag != ''
         shell: bash
         run: |
           set -euo pipefail
@@ -81,7 +93,7 @@ jobs:
           tar -xJf sparkle.tar.xz -C sparkle-dist
 
       - name: Signierten Appcast erzeugen
-        if: steps.releases.outputs.mac_tag != ''
+        if: runner.os == 'macOS' && steps.releases.outputs.mac_tag != ''
         env:
           # Nur dieser Schritt darf den privaten Signierschluessel sehen.
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}

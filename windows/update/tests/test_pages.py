@@ -170,6 +170,20 @@ class ValidateFeed(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "nur einen Teil"):
             check(current, current, [appcast(self.tag[1:]), data, None])
 
+    def test_keep_only_exact_current_appcast(self):
+        mac = release("v1.10.19", mac=True)
+        windows = release(self.tag, windows=True)
+        xml = appcast("1.10.19")
+        digest = hashlib.sha256(xml).hexdigest()
+        destination = self.work / pages.APPCAST
+        for data, latest, win in ((None, mac, windows), (xml + b" ", mac, windows),
+                                  (xml, release("v1.10.20", mac=True), windows), (xml, None, windows), (xml, mac, None)):
+            with self.subTest(data=data, latest=latest, win=win), self.assertRaises(ValueError):
+                pages.keep_appcast(self.work, data, digest, latest, win)
+            self.assertFalse(destination.exists())
+        pages.keep_appcast(self.work, xml, digest, mac, windows)
+        self.assertEqual(destination.read_bytes(), xml)
+
     def test_only_http_404_is_no_existing_feed(self):
         def http_error(request, **_):
             raise HTTPError(request.full_url, status, "fixture", None, None)

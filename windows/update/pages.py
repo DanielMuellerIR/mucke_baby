@@ -187,6 +187,17 @@ def check_deployed(appcast_url, mac, windows, public_key, openssl, repository, d
     if payload is not None:
         feed = windows_manifest(payload, signature, public_key, openssl, repository, directory)
         ensure_forward(windows, version(feed["version"]), "Windows")
+    return appcast
+
+
+def keep_appcast(site, appcast, digest, mac, windows):
+    # Nur die bereits geprüften Bytes übernehmen. Kein zweiter Abruf zwischen
+    # Versionsprüfung und Veröffentlichung, kein privater Schlüssel auf Linux.
+    if not mac or not windows or not appcast or hashlib.sha256(appcast).hexdigest() != digest.lower():
+        raise ValueError("Für die Übernahme fehlen ein Release oder die bestätigten Appcast-Bytes.")
+    if appcast_versions(appcast) != {version(mac["tag_name"][1:])}:
+        raise ValueError("Der Appcast entspricht nicht dem neuesten macOS-Release.")
+    (site / APPCAST).write_bytes(appcast)
 
 
 def verify_windows_files(work, tag, public_key, openssl, repository):
@@ -240,11 +251,13 @@ def prepare(args):
         info = plistlib.load(stream)
     public_key = base64.b64decode(info["SUPublicEDKey"], validate=True)
     with tempfile.TemporaryDirectory() as work:
-        check_deployed(info["SUFeedURL"], mac, windows, public_key, args.openssl, args.repository, work)
+        deployed = check_deployed(info["SUFeedURL"], mac, windows, public_key, args.openssl, args.repository, work)
     args.site.mkdir()
+    if args.appcast_sha256:
+        keep_appcast(args.site, deployed, args.appcast_sha256, mac, windows)
     if windows:
         stage_windows(windows, public_key, args.openssl, args.repository, args.site)
-    if mac:
+    if mac and not args.appcast_sha256:
         stage_mac(mac, args.repository, args.update)
     print(f"mac_tag={mac['tag_name'] if mac else ''}")
     print(f"windows_tag={windows['tag_name'] if windows else ''}")
@@ -259,6 +272,7 @@ def main():
     prepare_parser.add_argument("--site", type=Path, required=True)
     prepare_parser.add_argument("--update", type=Path, required=True)
     prepare_parser.add_argument("--openssl", required=True)
+    prepare_parser.add_argument("--appcast-sha256", default="")
     verify_parser = commands.add_parser("verify-appcast")
     verify_parser.add_argument("--path", type=Path, required=True)
     verify_parser.add_argument("--tag", required=True)
