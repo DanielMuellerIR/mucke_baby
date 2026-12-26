@@ -36,6 +36,7 @@ Das Setup verändert den Suchpfad nicht.
 
 - Strg+K öffnet die Schnellauswahl. Strg+Alt+1 bis 5 starten belegte Sender.
   Strg+Plus und Strg+Minus verändern die Schriftgröße, Strg+0 setzt sie zurück.
+  Die App startet mit dem Standardtheme und merkt sich die letzte Auswahl.
   Alle sieben Themes teilen sich die Bedienung. Unter 780 logischen Pixeln
   gibt der mittlere Visualizer den Platz für Sender und Verlauf frei.
 - Windows-Mediensteuerung, Infobereich und Sitzungssignale sind angebunden.

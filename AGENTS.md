@@ -2,10 +2,10 @@
 
 ## Projekt
 
-Mucke, Baby! ist ein nativer Webradio-Player für macOS und Linux. Er spielt Streams
+Mucke, Baby! ist ein nativer Webradio-Player für macOS, Linux und Windows. Er spielt Streams
 über VLCKit beziehungsweise libVLC, verwaltet Sender, zeigt ICY-Metadaten und Verlauf, kann Streams
 optional aufnehmen und besitzt sieben visuelle Themes mit audio-reaktiven
-Visualizern. Zielplattformen sind macOS 14.2+ auf Apple Silicon und Linux auf x86-64.
+Visualizern. Zielplattformen sind macOS 14.2+ auf Apple Silicon, Linux auf x86-64 und Windows 11 auf x64.
 
 Anzeigename, Binary, Bundle-ID und historischer Datenordner können abweichen.
 Technische Identitäten nicht kosmetisch ändern: Sie beeinflussen TCC und
@@ -15,10 +15,17 @@ Migration vorhandener Nutzer.
 
 Vor Linux-spezifischen Änderungen [Linux-Port](AGENT-REFERENCE.md#linux-port) lesen.
 
+## Windows-Port
+
+[Windows-Build und Tests](docs/windows.md) verwenden die gemeinsame Qt- und
+libVLC-Basis unter `linux/src/`. Windows-Adapter liegen unter `windows/`.
+Bei Änderungen an gemeinsamen Funktionen die Tests beider Plattformen prüfen.
+Der [Windows-Kanal](windows/packaging/README.md) ist vom Sparkle-Feed getrennt.
+
 ## Quellen der Wahrheit
 
 - `Sources/Models.swift`: `AppInfo.version`, einzige Produktversionsquelle.
-- `Sources/`, `linux/src/`: Verhalten und Architektur der jeweiligen Plattform.
+- `Sources/`, `linux/src/`, `windows/`: Verhalten und Architektur der jeweiligen Plattform.
 - `Resources/Info.plist`: Berechtigungen und Bundle-Grunddaten; die Version wird
   beim Build aus `Models.swift` gespiegelt.
 - `build.sh`: reproduzierbarer lokaler App-Build und VLCKit-Pin.
