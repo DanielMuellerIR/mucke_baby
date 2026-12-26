@@ -1,0 +1,118 @@
+param(
+    [Parameter(Mandatory)][string]$LauncherExe,
+    [Parameter(Mandatory)][string]$Iscc,
+    [string]$Cl = 'cl.exe'
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$launcher = (Resolve-Path -LiteralPath $LauncherExe).Path
+$isccExe = (Get-Command $Iscc).Source
+$probeSource = Join-Path $PSScriptRoot 'probe.cpp'
+$startupSource = Join-Path $PSScriptRoot '../../update/startup.cpp'
+$iss = Join-Path $PSScriptRoot '../MuckeBaby.iss'
+$id = 'MuckeBaby-AB-' + [Guid]::NewGuid().ToString('N').Substring(0, 10)
+$root = Join-Path ([System.IO.Path]::GetTempPath()) $id
+$install = Join-Path $root 'install'
+$data = Join-Path $root 'data'
+New-Item -ItemType Directory -Path $data -Force | Out-Null
+$env:MUCKE_FIXTURE_DIR = $data
+$uninstaller = Join-Path $install 'unins000.exe'
+$flags = @('/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+$installedLauncher = Join-Path $install 'MuckeBabyLauncher.exe'
+$a = $null
+
+function Require([bool]$Condition, [string]$Message) {
+    if (!$Condition) { throw $Message }
+}
+
+function Wait-Until([scriptblock]$Condition, [string]$Message) {
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    while (!( & $Condition)) {
+        if ($timer.ElapsedMilliseconds -gt 15000) { throw $Message }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
+function Build-Probe([int]$Number) {
+    $runtime = Join-Path $root "runtime-$Number"
+    New-Item -ItemType Directory -Path $runtime | Out-Null
+    Push-Location $runtime
+    try {
+        $arguments = @('/nologo', '/std:c++17', '/EHsc', '/utf-8', '/MT', "/DPROBE_VERSION=$Number",
+                       $probeSource, $startupSource, '/Fe:MuckeBaby.exe', '/link', '/SUBSYSTEM:WINDOWS', 'shell32.lib')
+        & $Cl @arguments | Out-Host
+        Require ($LASTEXITCODE -eq 0) "MSVC exit $LASTEXITCODE."
+        Remove-Item -LiteralPath (Join-Path $runtime 'probe.obj'), (Join-Path $runtime 'startup.obj')
+        Set-Content -LiteralPath (Join-Path $runtime 'locked.dll') -Value "runtime-$Number"
+    } finally { Pop-Location }
+
+    $version = "1.0.$Number"
+    $arguments = @("/DBuildVersion=$version", "/DRuntimeDir=$runtime", "/DLauncherExe=$launcher",
+                   "/DOutputDir=$root", "/DInstallName=$id", "/DDisplayName=$id", $iss)
+    & $isccExe @arguments | Out-Host
+    Require ($LASTEXITCODE -eq 0) "ISCC exit $LASTEXITCODE."
+    return (Join-Path $root "$id-$version-windows-x64.exe")
+}
+
+function Install-Probe([string]$Installer) {
+    $result = Start-Process -FilePath $Installer -ArgumentList ($flags + ('/DIR="' + $install + '"')) -PassThru -Wait
+    Require ($result.ExitCode -eq 0) "Installation exit $($result.ExitCode)."
+}
+
+function Installed-State() {
+    return @(Get-Content -LiteralPath (Join-Path $install 'mucke-install.state'))
+}
+
+try {
+    $installerA = Build-Probe 1
+    $installerB = Build-Probe 2
+    $installerC = Build-Probe 3
+    Install-Probe $installerA
+    $a = Start-Process -FilePath $installedLauncher -PassThru
+    $recording = Join-Path $data 'recording.sample'
+    $recordingStarted = { (Test-Path -LiteralPath $recording) -and (Installed-State)[1] -eq '1.0.1' }
+    Wait-Until $recordingStarted 'A wurde nicht bestätigt oder zeichnet nicht auf.'
+    $before = (Get-Item -LiteralPath $recording).Length
+    Install-Probe $installerB
+    Wait-Until { (Get-Item -LiteralPath $recording).Length -gt $before } 'Aufnahme A wurde unterbrochen.'
+    $pendingB = !$a.HasExited -and (Installed-State)[1] -eq '1.0.1' -and (Installed-State)[2] -eq '1.0.2'
+    Require $pendingB 'B ist noch nicht für die nächste Sitzung vorbereitet.'
+    Start-Process -FilePath $installedLauncher -Wait
+    Wait-Until { Test-Path -LiteralPath (Join-Path $data '1-raised') } 'Zweitstart erreichte A nicht.'
+    Require (!(Test-Path -LiteralPath (Join-Path $data '2-started'))) 'B lief trotz laufendem A.'
+    $blocked = Start-Process -FilePath $uninstaller -ArgumentList $flags -Wait -PassThru
+    Require ($blocked.ExitCode -ne 0) 'Deinstallation wurde während A nicht blockiert.'
+
+    New-Item -ItemType File -Path (Join-Path $data 'stop-recording') | Out-Null
+    Require ($a.WaitForExit(15000)) 'A beendet sich nicht.'
+    $original = (Get-FileHash -LiteralPath $recording).Hash
+    $b = Start-Process -FilePath $installedLauncher -Wait -PassThru
+    Require ($b.ExitCode -eq 0 -and (Installed-State)[1] -eq '1.0.2') 'B wurde nicht aktiviert.'
+
+    Install-Probe $installerC
+    $fallback = Start-Process -FilePath $installedLauncher -Wait -PassThru
+    Require ($fallback.ExitCode -eq 0 -and (Installed-State)[1] -eq '1.0.2') 'Rückfall auf B ist fehlgeschlagen.'
+    Require ((Get-Item -LiteralPath (Join-Path $data '3-started')).Length -eq 1) 'C wurde nicht einmalig versucht.'
+    Require ((Get-Item -LiteralPath (Join-Path $data '2-started')).Length -eq 2) 'B wurde nach C nicht neu gestartet.'
+    Require ((Get-FileHash -LiteralPath $recording).Hash -eq $original) 'Update oder Rückfall hat die Aufnahme verändert.'
+
+    $foreign = Join-Path $install 'foreign.txt'
+    Set-Content -LiteralPath $foreign -Value 'unowned'
+    $result = Start-Process -FilePath $uninstaller -ArgumentList $flags -Wait -PassThru
+    Require ($result.ExitCode -eq 0) 'Deinstallation fehlgeschlagen.'
+    Require (!(Test-Path -LiteralPath $installedLauncher)) 'Starter blieb nach der Deinstallation zurück.'
+    $preserved = (Test-Path -LiteralPath $foreign) -and (Get-FileHash -LiteralPath $recording).Hash -eq $original
+    Require $preserved 'Deinstallation hat fremde Dateien oder Aufnahmen verändert.'
+    Write-Output 'A/B-Paketwechsel, laufende Aufnahme, Zweitstart, Rückfall und Deinstallation erfolgreich.'
+} finally {
+    if ($a -and !$a.HasExited) {
+        New-Item -ItemType File -Path (Join-Path $data 'stop-recording') -Force | Out-Null
+        $a.WaitForExit(15000) | Out-Null
+    }
+    if (Test-Path -LiteralPath $uninstaller) {
+        Start-Process -FilePath $uninstaller -ArgumentList $flags -Wait
+    }
+    Remove-Item Env:MUCKE_FIXTURE_DIR -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $root -Recurse -Force
+}

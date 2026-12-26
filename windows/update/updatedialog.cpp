@@ -1,0 +1,454 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include "ui/updatedialog.h"
+#include "buildinfo.h"
+#include "i18n.h"
+#include "../packaging/installstate.h"
+#include "updatefeed.h"
+
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
+#include <QLabel>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QOperatingSystemVersion>
+#include <QPlainTextEdit>
+#include <QProcess>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QStandardPaths>
+#include <QStorageInfo>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include <functional>
+#include <memory>
+#include <utility>
+
+namespace Mucke {
+namespace {
+using namespace WindowsUpdate;
+
+class BoundedDownload final : public QObject {
+    QNetworkAccessManager manager;
+    QTimer deadline;
+    QNetworkReply *reply = nullptr;
+    QIODevice *destination = nullptr;
+    QSet<QString> hosts;
+    std::function<void(bool)> finished;
+    std::function<void(qint64)> progress;
+    qint64 limit = 0;
+    qint64 received = 0;
+    int redirects = 0;
+
+    void disposeReply() {
+        if (auto *old = std::exchange(reply, nullptr)) {
+            old->disconnect(this);
+            if (!old->isFinished()) old->abort();
+            old->deleteLater();
+        }
+    }
+
+    void complete(bool ok) {
+        deadline.stop();
+        disposeReply();
+        auto callback = std::exchange(finished, {});
+        destination = nullptr;
+        progress = {};
+        if (callback) callback(ok);
+    }
+
+    int httpStatus() const {
+        return reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    }
+
+    bool drain() {
+        if (httpStatus() != 200) return false;
+        const auto data = reply->readAll();
+        if (data.size() > limit - received) return false;
+        if (!data.isEmpty() && destination->write(data) != data.size()) return false;
+        received += data.size();
+        if (progress) progress(received);
+        return true;
+    }
+
+    void request(const QUrl &url) {
+        if (!allowedHttpsUrl(url, hosts)) {
+            complete(false);
+            return;
+        }
+        QNetworkRequest request(url);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+        request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+        request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+        request.setRawHeader("Accept-Encoding", "identity");
+        reply = manager.get(request);
+        reply->setReadBufferSize(256 * 1024);
+        connect(reply, &QNetworkReply::metaDataChanged, this, [this] {
+            if (httpStatus() != 200) return;
+            const auto length = reply->header(QNetworkRequest::ContentLengthHeader);
+            if (length.isValid() && length.toLongLong() > limit) complete(false);
+        });
+        connect(reply, &QIODevice::readyRead, this, [this] {
+            if (httpStatus() == 200) {
+                if (!drain()) complete(false);
+            } else {
+                // Ein Umleitungs- oder Fehlertext gehört nicht zum Download.
+                reply->readAll();
+            }
+        });
+        connect(reply, &QNetworkReply::finished, this, [this] {
+            const auto target = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
+            if (reply->error() == QNetworkReply::NoError && !target.isEmpty()) {
+                const auto next = reply->url().resolved(target);
+                disposeReply();
+                if (++redirects <= 5) request(next);
+                else complete(false);
+                return;
+            }
+            const auto encoding = reply->rawHeader("Content-Encoding").trimmed().toLower();
+            complete(reply->error() == QNetworkReply::NoError
+                     && (encoding.isEmpty() || encoding == "identity") && drain());
+        });
+    }
+
+public:
+    BoundedDownload() {
+        deadline.setSingleShot(true);
+        connect(&deadline, &QTimer::timeout, this, [this] { complete(false); });
+    }
+
+    ~BoundedDownload() override { disposeReply(); }
+
+    void start(const QUrl &url, QSet<QString> allowedHosts, qint64 maximumBytes, int timeout,
+               QIODevice &output, std::function<void(bool)> done, std::function<void(qint64)> report = {}) {
+        destination = &output;
+        hosts = std::move(allowedHosts);
+        limit = maximumBytes;
+        received = 0;
+        redirects = 0;
+        finished = std::move(done);
+        progress = std::move(report);
+        deadline.start(timeout);
+        request(url);
+    }
+};
+
+class VerifiedInstaller {
+    HANDLE file = INVALID_HANDLE_VALUE;
+public:
+    VerifiedInstaller() = default;
+    VerifiedInstaller(const VerifiedInstaller &) = delete;
+    VerifiedInstaller &operator=(const VerifiedInstaller &) = delete;
+    ~VerifiedInstaller() { if (file != INVALID_HANDLE_VALUE) CloseHandle(file); }
+
+    bool verify(const QString &path, const Release &release) {
+        // Bis Setup fertig ist, darf niemand die geprüften Bytes ändern oder ersetzen.
+        file = CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ,
+                           nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        LARGE_INTEGER size{};
+        FILE_ATTRIBUTE_TAG_INFO attributes{};
+        if (file == INVALID_HANDLE_VALUE
+            || !GetFileInformationByHandleEx(file, FileAttributeTagInfo, &attributes, sizeof(attributes))
+            || (attributes.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+            || !GetFileSizeEx(file, &size) || size.QuadPart != release.size) return false;
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        QByteArray buffer(256 * 1024, Qt::Uninitialized);
+        qint64 bytes = 0;
+        while (!QThread::currentThread()->isInterruptionRequested()) {
+            DWORD read = 0;
+            if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) return false;
+            if (read == 0) return bytes == release.size && hash.result() == release.sha256;
+            bytes += read;
+            if (bytes > release.size) return false;
+            hash.addData(QByteArrayView(buffer.constData(), read));
+        }
+        return false;
+    }
+};
+
+struct InstalledLayout {
+    QDir root;
+    WindowsInstall::InstallState state;
+};
+
+std::optional<InstalledLayout> installedLayout() {
+    QDir root(QCoreApplication::applicationDirPath());
+    if (root.dirName() != QStringLiteral(MUCKE_VERSION) || !root.cdUp()
+        || root.dirName() != QStringLiteral("versions") || !root.cdUp()
+        || !root.exists(QStringLiteral("MuckeBabyLauncher.exe"))) return std::nullopt;
+    QFile file(root.filePath(QStringLiteral("mucke-install.state")));
+    if (!file.open(QIODevice::ReadOnly)) return std::nullopt;
+    const auto bytes = file.read(128);
+    if (!file.atEnd()) return std::nullopt;
+    const auto state = WindowsInstall::decodeState(std::string_view(bytes.constData(), bytes.size()));
+    if (!state || (state->active != MUCKE_VERSION && state->trial != MUCKE_VERSION)) return std::nullopt;
+    return InstalledLayout{root, *state};
+}
+
+bool compatible(const Release &release, const InstalledLayout &layout) {
+    const auto &state = layout.state;
+    const auto prepared = state.pending.empty() ? state.trial : state.pending;
+    return newerThan(release, QStringLiteral(MUCKE_VERSION), QString::fromStdString(prepared),
+                     QOperatingSystemVersion::current().microVersion());
+}
+
+class UpdateDialog final : public QDialog {
+    FeedConfig config = configuredFeed();
+    QByteArray feedBytes;
+    QByteArray signature;
+    QBuffer feedBody{&feedBytes};
+    QBuffer sigBody{&signature};
+    QFile packageBody;
+    BoundedDownload download;
+    QProcess setup;
+    QThread *verifier = nullptr;
+    std::unique_ptr<QTemporaryDir> temporary;
+    std::unique_ptr<VerifiedInstaller> packageLease;
+    Release release;
+    QLabel *status;
+    QPlainTextEdit *notes;
+    QProgressBar *progress;
+    QPushButton *install;
+    QPushButton *later;
+    bool quiet;
+    bool runningSetup = false;
+
+    void tell(const QString &message) {
+        progress->hide();
+        install->setEnabled(false);
+        status->setText(message);
+        if (quiet) deleteLater();
+    }
+
+    void finishInstallation(const QString &message) {
+        packageBody.close();
+        packageLease.reset();
+        temporary.reset();
+        runningSetup = false;
+        later->setEnabled(true);
+        tell(message);
+    }
+
+    QString installError() const {
+        return germanOrEnglish("Das Update konnte nicht vorbereitet werden. Die bisherige Version bleibt verfügbar.",
+                               "The update could not be prepared. The previous version remains available.");
+    }
+
+    void receiveFeed() {
+        if (!config.enabled()) {
+            tell(germanOrEnglish("Für diesen Build ist kein Windows-Updatekanal eingerichtet.",
+                                 "This build has no configured Windows update channel."));
+            return;
+        }
+        if (!installedLayout()) {
+            tell(germanOrEnglish("Updates sind für Installationen über das Windows-Setup verfügbar.",
+                                 "Updates are available for installations made with Windows Setup."));
+            return;
+        }
+        const auto hosts = QSet<QString>{config.feed.host().toLower()};
+        feedBody.open(QIODevice::WriteOnly);
+        download.start(config.feed, hosts, maximumFeedBytes, 30000, feedBody, [this, hosts](bool ok) {
+            if (!ok) {
+                tell(germanOrEnglish("Der Updatefeed ist nicht erreichbar.", "The update feed is unavailable."));
+                return;
+            }
+            auto url = config.feed;
+            url.setPath(url.path(QUrl::FullyEncoded) + QStringLiteral(".sig"), QUrl::StrictMode);
+            sigBody.open(QIODevice::WriteOnly);
+            download.start(url, hosts, signatureBytes, 30000, sigBody, [this](bool success) {
+                const auto result = success ? verifyFeed(feedBytes, signature, config) : std::nullopt;
+                if (!result) {
+                    tell(germanOrEnglish("Der Updatefeed konnte nicht verifiziert werden.",
+                                         "The update feed could not be verified."));
+                    return;
+                }
+                const auto installed = installedLayout();
+                if (!installed || !compatible(*result, *installed)) {
+                    const auto prepared = installed && (!installed->state.pending.empty() || !installed->state.trial.empty());
+                    tell(prepared
+                         ? germanOrEnglish("Ein Update ist bereits vorbereitet. Öffne die App nach dem Beenden neu.",
+                                           "An update is already prepared. Quit and reopen the app.")
+                         : germanOrEnglish("Für diese Installation ist kein neueres passendes Paket verfügbar.",
+                                           "There is no newer compatible package for this installation."));
+                    return;
+                }
+                release = *result;
+                const bool reveal = std::exchange(quiet, false);
+                tell(germanOrEnglish("Version %1 ist verfügbar (%2). Installiere das Update für den nächsten Appstart.",
+                                     "Version %1 is available (%2). Install the update for the next app launch.")
+                         .arg(release.version, QLocale().formattedDataSize(release.size)));
+                // Bei einer Hintergrundsuche mit Treffer wird der Dialog sichtbar.
+                notes->setPlainText(release.notes);
+                notes->setVisible(!release.notes.isEmpty());
+                install->setEnabled(true);
+                if (reveal) show();
+            });
+        });
+    }
+
+    void startSetup() {
+        const auto installed = installedLayout();
+        if (!packageLease || !installed || !compatible(release, *installed)) {
+            finishInstallation(installError());
+            return;
+        }
+        progress->setRange(0, 0);
+        status->setText(germanOrEnglish("Das Update wird für den nächsten Start vorbereitet …",
+                                       "Preparing the update for the next launch …"));
+        runningSetup = true;
+        later->setEnabled(false);
+        setup.setWorkingDirectory(installed->root.absolutePath());
+        setup.setStandardOutputFile(QProcess::nullDevice());
+        setup.setStandardErrorFile(QProcess::nullDevice());
+        setup.start(QDir::toNativeSeparators(packageBody.fileName()),
+                    {"/SP-", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS",
+                     "/NORESTARTAPPLICATIONS", "/DIR=" + QDir::toNativeSeparators(installed->root.absolutePath())});
+    }
+
+    void verifyPackage() {
+        packageBody.close();
+        progress->setRange(0, 0);
+        status->setText(germanOrEnglish("Die Installationsdatei wird geprüft …", "Verifying the installer …"));
+        verifier = QThread::create([this, path = packageBody.fileName(), candidate = release] {
+            auto lease = std::make_unique<VerifiedInstaller>();
+            if (lease->verify(path, candidate)) packageLease = std::move(lease);
+        });
+        connect(verifier, &QThread::finished, this, [this] {
+            verifier->deleteLater();
+            verifier = nullptr;
+            startSetup();
+        });
+        verifier->start();
+    }
+
+    void installRelease() {
+        const auto installed = installedLayout();
+        if (!installed || !compatible(release, *installed)) {
+            tell(installError());
+            return;
+        }
+        install->setEnabled(false);
+        const auto cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+        if (cache.isEmpty() || !QDir().mkpath(cache)) {
+            finishInstallation(installError());
+            return;
+        }
+        if (QStorageInfo(cache).bytesAvailable() < release.size) {
+            finishInstallation(germanOrEnglish("Für den Update-Download ist zu wenig Speicherplatz frei.",
+                                          "There is not enough free space for the update download."));
+            return;
+        }
+        temporary = std::make_unique<QTemporaryDir>(QDir(cache).filePath("update-XXXXXX"));
+        packageBody.setFileName(temporary->filePath("MuckeBaby-Setup.exe"));
+        if (!temporary->isValid() || !packageBody.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+            finishInstallation(installError());
+            return;
+        }
+        progress->setRange(0, 100);
+        progress->setValue(0);
+        progress->show();
+        status->setText(germanOrEnglish("Das Update wird heruntergeladen …", "Downloading the update …"));
+        download.start(release.url, config.downloadHosts, release.size, 900000, packageBody,
+                       [this](bool ok) {
+            if (!ok || !packageBody.flush() || packageBody.size() != release.size) {
+                finishInstallation(installError());
+                return;
+            }
+            verifyPackage();
+        }, [this](qint64 received) { progress->setValue(static_cast<int>(100 * received / release.size)); });
+    }
+
+public:
+    UpdateDialog(QWidget *parent, bool silent) : QDialog(parent), quiet(silent) {
+        setAttribute(Qt::WA_DeleteOnClose);
+        setObjectName("updateDialog");
+        setWindowTitle(germanOrEnglish("Softwareupdate", "Software update"));
+        resize(480, 260);
+        auto *layout = new QVBoxLayout(this);
+        status = new QLabel(germanOrEnglish("Updates werden gesucht …", "Checking for updates …"));
+        status->setWordWrap(true);
+        status->setTextFormat(Qt::PlainText);
+        status->setObjectName("updateStatus");
+        layout->addWidget(status);
+        notes = new QPlainTextEdit;
+        notes->setReadOnly(true);
+        notes->setAccessibleName(germanOrEnglish("Änderungen in dieser Version", "Changes in this release"));
+        notes->hide();
+        layout->addWidget(notes, 1);
+        progress = new QProgressBar;
+        progress->setRange(0, 0);
+        layout->addWidget(progress);
+        auto *buttons = new QDialogButtonBox;
+        install = buttons->addButton(germanOrEnglish("Installieren", "Install"), QDialogButtonBox::ActionRole);
+        install->setEnabled(false);
+        install->setObjectName("installUpdate");
+        later = buttons->addButton(germanOrEnglish("Später", "Later"), QDialogButtonBox::RejectRole);
+        layout->addWidget(buttons);
+        connect(later, &QPushButton::clicked, this, &QDialog::reject);
+        connect(install, &QPushButton::clicked, this, [this] { installRelease(); });
+        connect(&setup, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) finishInstallation(installError());
+        });
+        connect(&setup, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+                [this](int code, QProcess::ExitStatus exit) {
+            const auto state = installedLayout();
+            if (exit != QProcess::NormalExit || code != 0 || !state
+                || state->state.pending != release.version.toStdString()) {
+                finishInstallation(installError());
+                return;
+            }
+            finishInstallation(germanOrEnglish("Version %1 ist vorbereitet. Sie startet, wenn du die App beendest und neu öffnest.",
+                                          "Version %1 is prepared. It starts when you quit and reopen the app.")
+                              .arg(release.version));
+        });
+        QTimer::singleShot(0, this, [this] { receiveFeed(); });
+    }
+
+    ~UpdateDialog() override {
+        delete verifier; // QThread::create unterbricht einen laufenden Prüfvorgang beim Löschen.
+        if (setup.state() != QProcess::NotRunning) {
+            setup.disconnect(this);
+            setup.kill();
+            setup.waitForFinished(1000);
+        }
+        packageBody.close();
+    }
+
+    void present() {
+        quiet = false;
+        show();
+        raise();
+        activateWindow();
+    }
+
+    void reject() override {
+        if (!runningSetup) QDialog::reject();
+    }
+};
+}
+
+void checkForUpdates(QWidget *parent, bool quiet) {
+    if (!parent || QStandardPaths::isTestModeEnabled()
+        || QCoreApplication::arguments().contains(QStringLiteral("--screenshots"))
+        || QCoreApplication::arguments().contains(QStringLiteral("--quit-after"))) return;
+    if (auto *existing = parent->findChild<QDialog *>(QStringLiteral("updateDialog"))) {
+        if (!quiet) static_cast<UpdateDialog *>(existing)->present();
+        return;
+    }
+    auto *dialog = new UpdateDialog(parent, quiet);
+    if (!quiet) dialog->present();
+}
+
+}

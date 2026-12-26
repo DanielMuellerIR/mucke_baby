@@ -1,0 +1,51 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+
+#include "../../update/startup.h"
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+
+#ifndef PROBE_VERSION
+#error PROBE_VERSION fehlt.
+#endif
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    wchar_t directory[32768];
+    const auto length = GetEnvironmentVariableW(L"MUCKE_FIXTURE_DIR", directory, 32768);
+    if (length == 0 || length >= 32768) return 1;
+    const std::filesystem::path root(directory);
+    const auto label = std::to_wstring(PROBE_VERSION);
+    const auto marker = root / (label + L"-started");
+    int count = 0;
+    auto **args = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!args) return 1;
+    const bool raise = count == 2 && std::wstring_view(args[1]) == L"--mucke-raise-existing";
+    LocalFree(args);
+    if (raise) {
+        std::ofstream(root / (label + L"-raised")).put('*');
+        return 0;
+    }
+    std::ofstream(marker, std::ios::app).put('*');
+    if (PROBE_VERSION == 3) return 3;
+    Mucke::signalWindowsUpdateReady();
+    if (PROBE_VERSION == 1) {
+        const auto locked = CreateFileW(L"locked.dll", GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (locked == INVALID_HANDLE_VALUE) return 1;
+        std::ofstream recording(root / L"recording.sample", std::ios::binary | std::ios::app);
+        for (int i = 0; i < 1800 && !std::filesystem::exists(root / L"stop-recording"); ++i) {
+            recording.put('R').flush();
+            Sleep(100);
+        }
+        CloseHandle(locked);
+    } else {
+        Sleep(1000);
+    }
+    return 0;
+}
