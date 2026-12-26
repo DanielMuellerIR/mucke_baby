@@ -32,7 +32,7 @@ run_harness review-harness Sources/Safety.swift Sources/PlaylistResolver.swift "
   "${history_sources[@]}" Sources/HistoryFilter.swift Tests/ReviewHarness.swift
 run_harness store-harness "${store_sources[@]}" Tests/StoreHarness.swift
 run_harness station-selection-harness "${store_sources[@]}" Tests/StationSelectionHarness.swift
-run_harness startup-harness Sources/Safety.swift Sources/Models.swift Sources/StartupSettings.swift \
+run_harness startup-harness Sources/Safety.swift Sources/Models.swift Sources/Theme.swift Sources/StartupSettings.swift \
   Tests/StartupHarness.swift
 run_harness mini-window-harness Sources/MiniWindowPlacement.swift Tests/MiniWindowHarness.swift
 MUCKE_BOOKMARK_EXPORT_FIXTURE="$BUILD/bookmarks.csv" run_harness bookmark-harness \

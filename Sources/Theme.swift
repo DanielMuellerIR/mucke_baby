@@ -41,6 +41,7 @@ enum ThemeID: String, CaseIterable, Identifiable {
     // `stack` war frueher `marshall` — umbenannt (Markenrisiko: „Marshall" ist eine
     // eingetragene Marke fuer Verstaerker/Audio). Migration alter Werte: siehe theme(raw:).
     case schlicht, acid, retro, fanzine, stack, danish, midi
+    static let initial: ThemeID = .midi
     var id: String { rawValue }
 }
 
@@ -186,7 +187,7 @@ struct Theme: Identifiable {
     static func theme(raw: String) -> Theme {
         // Migration: alter persistierter Wert „marshall" → „stack" (Theme umbenannt).
         let migrated = (raw == "marshall") ? "stack" : raw
-        return theme(ThemeID(rawValue: migrated) ?? .schlicht)
+        return theme(ThemeID(rawValue: migrated) ?? .initial)
     }
 
     /// Nächstes Theme im Zyklus (für den Kopf-Button).
@@ -363,7 +364,7 @@ struct Theme: Identifiable {
 // MARK: - Environment
 
 private struct ThemeKey: EnvironmentKey {
-    static let defaultValue: Theme = Theme.theme(.schlicht)
+    static let defaultValue: Theme = Theme.theme(.initial)
 }
 
 extension EnvironmentValues {

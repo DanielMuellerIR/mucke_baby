@@ -13,7 +13,7 @@ struct ContentView: View {
     @AppStorage("uiZoom") private var uiZoom = 0   // selber Key wie im App-Scope
     // Theme-Key: selber UserDefaults-Key wie im App-Struct — synchron automatisch.
     // codereview-ok: Der Theme-Button in PlayerHeader schreibt selectedThemeRaw über diese Bindung (2026-07-01)
-    @AppStorage("selectedTheme") private var selectedThemeRaw = "schlicht"
+    @AppStorage("selectedTheme") private var selectedThemeRaw = ThemeID.initial.rawValue
 
     @State private var editing = false
     @State private var showingAdd = false

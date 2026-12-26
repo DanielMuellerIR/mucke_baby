@@ -11,6 +11,12 @@ enum StartupHarness {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: root)
         }
+        check(ThemeID.initial == .midi && Theme.theme(raw: "unknown").id == .midi,
+              "Ohne gültige Auswahl muss Black MIDI starten")
+        for theme in ThemeID.allCases {
+            check(Theme.theme(raw: theme.rawValue).id == theme, "Gespeichertes Theme muss erhalten bleiben")
+        }
+        check(Theme.theme(raw: "marshall").id == .stack, "Früherer Verstärkername muss erhalten bleiben")
         let first = Station(name: "First", url: "https://example.com/first")
         let favorite = Station(name: "Favorite", url: "https://example.com/favorite", favorite: true)
         let hidden = Station(name: "Hidden", url: "https://example.com/hidden", enabled: false, favorite: true)

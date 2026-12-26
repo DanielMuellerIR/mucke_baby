@@ -47,7 +47,7 @@ struct MacRadioApp: App {
     // daher eigener Skalierungsfaktor (uiFontScale-Environment) + explizite Fontgroessen.
     @AppStorage("uiZoom") private var uiZoom = 0
     // Aktives Theme (persistiert als ThemeID.rawValue).
-    @AppStorage("selectedTheme") private var selectedThemeRaw = "schlicht"
+    @AppStorage("selectedTheme") private var selectedThemeRaw = ThemeID.initial.rawValue
     // Sparkle-Selbst-Update: genau EIN langlebiger Updater (siehe UpdaterController.swift).
     @StateObject private var updater = UpdaterViewModel()
     // SwiftUI kann nach einem Theme-Wechsel im zuvor erzwungenen Farbschema
