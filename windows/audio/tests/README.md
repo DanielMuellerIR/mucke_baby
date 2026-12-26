@@ -77,6 +77,9 @@ Dekodierung sowohl `output` als auch `output.json` zurück. Er reicht
 den Windows-Exitcode unverändert weiter. Exitcode 11 bezeichnet vom
 Produktionspuffer abgelehnte Fixtures.
 
-Die Freigabe in `decoderprofile.cpp` braucht die Paketidentität und
-vollständige Berichte aus beiden Prüfläufen. Bis dahin spielt Windows
-MP3 und AAC live.
+Geprüft mit libVLC 3.0.24 Vetinari für Windows x64, Paketidentität siehe
+`windows/vlc-profile.cmake`. Beide Durchläufe zusammen ergaben 55 erfolgreiche
+PCM-Vergleiche mit höchstens einem LSB Abweichung und 18 erwartete Ablehnungen.
+Freigegeben sind MP3 mit konstanter Bitrate bei 16, 22,05, 24, 32, 44,1 und
+48 kHz sowie AAC-LC bei 32, 44,1 und 48 kHz. Bei geänderten Binärdateien
+die komplette Matrix vor einer neuen Freigabe wiederholen.

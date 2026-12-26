@@ -183,6 +183,9 @@ struct TimeshiftState {
     QString reason;
     bool begun = false, ended = false, closed = false, aac = false, id3Checked = false;
     int identity = 0, skipID3 = 0;
+#ifdef Q_OS_WIN
+    int mp3BitrateIndex = 0;
+#endif
     double live = 0, frameDuration = 0;
     qint64 bytes = 0;
     QByteArray pending;
@@ -397,6 +400,16 @@ bool TimeshiftBuffer::append(QByteArray data, QDateTime receivedAt) {
             if (s.pending.size() < h.bytes) break;
             if (!s.aac && hasMP3FileIndex(s.pending, h))
                 return s.fail(BufferPhase::Unsupported, "MP3-Dateiindizes mit Gapless-Daten sind für Zeitversatz noch nicht geprüft.");
+#ifdef Q_OS_WIN
+            // Die Windows-Ausgabe driftet bei variabler MP3-Bitrate trotz
+            // korrekter PCM-Daten. Auch späte Bitratenwechsel erkennen.
+            if (!s.aac) {
+                const int index = quint8(s.pending[2]) >> 4;
+                if (s.mp3BitrateIndex && s.mp3BitrateIndex != index)
+                    return s.fail(BufferPhase::Unsupported, "Variable MP3-Bitrate erfordert Live-Wiedergabe.");
+                s.mp3BitrateIndex = index;
+            }
+#endif
             s.identity = h.identity; s.frameDuration = h.duration();
             if (!s.store(s.pending.left(h.bytes), h)) return false;
             s.pending.remove(0, h.bytes); s.pendingTitle = s.title; s.pendingDate = receivedAt;
