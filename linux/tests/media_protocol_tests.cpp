@@ -10,8 +10,10 @@
 #include <QUrl>
 #include <iostream>
 #include <cstdlib>
+#ifndef Q_OS_WIN
 #include <sys/resource.h>
 #include <csignal>
+#endif
 
 using namespace Mucke::MediaPrivate;
 static void require(bool value, const char *message) { if (!value) { std::cerr << message << '\n'; std::exit(1); } }
@@ -60,6 +62,7 @@ int main(int argc, char **argv) {
         require(!recorder.active(), "Corrupt index cannot be overwritten by recording");
     }
     require(file.open(QIODevice::ReadOnly) && file.readAll() == "invalid-index", "Corrupt index preserved");
+#ifndef Q_OS_WIN
     QTemporaryDir writeFailure;
     {
         Recorder recorder(writeFailure.path()); recorder.initialize(); recorder.beginSession("Fixture", "write-failure"); recorder.setEnabled(true);
@@ -79,5 +82,6 @@ int main(int argc, char **argv) {
         require(observedEmptyOpenFile && !advertisedActive && !recorder.active(), "Zero-byte/write-failed recording must never be advertised active");
         require(recorder.list().size() == 1 && !recorder.list().first().active && recorder.list().first().bytes == 0, "Write failure closes its empty file");
     }
+#endif
     std::cout << "media protocol/recorder fixtures passed\n";
 }

@@ -68,7 +68,7 @@ function Start-Profile([string]$Name, [bool]$Record, [string]$StationName, [stri
     $State = Join-Path $Root "$Name state.json"
     New-Item -ItemType Directory -Path $Data, $Cache, $Recordings | Out-Null
     $Library = @{
-        format = 'mucke-baby-linux-library'
+        format = 'mucke-baby-windows-library'
         formatVersion = 1
         bookmarks = @()
         stations = @(
@@ -137,7 +137,7 @@ try {
     Assert-Test ((Invoke-Cli $Open.Data @('volume', '37.5')).volume -eq 38) 'Lautstaerke angenommen'
     Assert-Test ((Invoke-Cli $Open.Data @('stop')).stopped) 'Stop angenommen'
     Wait-State $Open { param($State) $State.state -eq 'stopped' -and $State.volume -eq 38 } 'Stop oder Lautstaerke fehlt im App-Zustand'
-    Assert-Test (-not (Get-ChildItem -LiteralPath $Locked.Recordings -Recurse -File)) 'Unerwartete Aufnahme'
+    Assert-Test (-not (Get-ChildItem -LiteralPath $Locked.Recordings -Recurse -File -Force | Where-Object Name -ne '.mucke-recording.lock')) 'Unerwartete Aufnahme'
 
     foreach ($Run in $Processes) {
         Assert-Test ($Run.Process.WaitForExit(30000)) 'App beendet sich nach --quit-after nicht'

@@ -288,7 +288,7 @@ def check_timeshift(binary, root, radio, timeout):
 
 
 def check_hls(binary, root, radio, timeout):
-    with App(binary, root, "hls", timeout, timeshift=True, record=True) as app:
+    with App(binary, root, "hls-profile", timeout, timeshift=True, record=True) as app:
         app.wait("Start HLS-Profil", lambda s: s["state"] == "stopped" and s["recordRequested"])
         state = app.play(radio.url("/hls/live.m3u8"))
         require("HLS" in state["recordStatus"] and not state["recordActive"] and

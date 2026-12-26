@@ -5,7 +5,9 @@
 #include <QDir>
 #include <iostream>
 #include <cstdlib>
+#ifndef Q_OS_WIN
 #include <unistd.h>
+#endif
 using namespace Mucke;
 using namespace Mucke::MediaPrivate;
 static void check(bool value, const char *message) { if (!value) { std::cerr << message << '\n'; std::exit(1); } }
@@ -49,9 +51,17 @@ int main(int argc, char **argv) {
         check(boundaries.size() == 2 && boundaries[1].recordingID == firstID && boundaries[1].trackID == b.id && boundaries[1].byteOffset == 2 * mp3.size(), "Old file receives terminal next-title boundary at EOF");
         recorder.audio(mp3); boundaries = recorder.songBoundaries();
         check(recorder.active() && boundaries.size() == 3 && boundaries[2].recordingID == secondID && boundaries[2].trackID == b.id && boundaries[2].byteOffset == 0 && boundaries[2].captureStart && !boundaries[2].partialStart, "New song byte0 anchor is committed only after successful write");
+#ifdef Q_OS_WIN
+        check(!recorder.openReadHandle(secondID), "Active source cannot be pinned for export");
+#else
         check(recorder.openReadFD(secondID) < 0, "Active source cannot be pinned for export");
+#endif
         time = time.addSecs(30); const Track c = track("track-c", "Artist - Third", time); recorder.title(c); recorder.finish();
+#ifdef Q_OS_WIN
+        check(bool(recorder.openReadHandle(secondID)), "Completed source can be pinned");
+#else
         const int descriptor = recorder.openReadFD(secondID); check(descriptor >= 0, "Completed source can be pinned"); ::close(descriptor);
+#endif
     }
     {
         Recorder recovered(directory.path()); recovered.initialize(); const auto boundaries = recovered.songBoundaries();
