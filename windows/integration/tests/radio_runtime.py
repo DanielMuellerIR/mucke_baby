@@ -326,7 +326,7 @@ def check_hls(binary, root, radio, timeout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True, help="Pfad zur Windows-GUI-EXE")
-    parser.add_argument("--ffmpeg", type=Path, required=True, help="Pfad zur gebündelten ffmpeg.exe")
+    parser.add_argument("--ffmpeg", type=Path, required=True, help="Pfad zu FFmpeg mit libmp3lame zum Erzeugen der Testdateien")
     parser.add_argument("--hls", action="store_true", help="Zusätzlich HLS auf Live-Beschränkung prüfen")
     parser.add_argument("--timeshift", action="store_true", help="Zusätzlich Pause und Fortsetzen mit bestätigtem Decoderprofil prüfen")
     parser.add_argument("--timeout", type=float, default=20, help="Maximale Wartezeit je Zustandswechsel in Sekunden")

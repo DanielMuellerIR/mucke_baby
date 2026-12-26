@@ -40,8 +40,8 @@ Compression=lzma2
 WizardStyle=modern
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
-Name: "german"; MessagesFile: "compiler:Languages\German.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"; LicenseFile: "VC-Runtime-en.txt"
+Name: "german"; MessagesFile: "compiler:Languages\German.isl"; LicenseFile: "VC-Runtime-de.txt"
 
 [CustomMessages]
 english.ExistingVersion=This version already runs, is prepared, or is older than the installed version.

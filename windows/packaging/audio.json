@@ -1,0 +1,10 @@
+{
+  "COPYING.MinGW-w64-runtime.txt": "1db8da07b436c68833c0673ffee3d9fcb2526047f3820b81661865dfedc79a1f",
+  "COPYING.MinGW-w64.txt": "f38e6194bd3bfa1b654f118e5acefe0aead437bbe669eee43957ccc65a7127f1",
+  "COPYING.winpthreads.txt": "63263614cdd29f2f93cba85e992f041b31f9fc7b4033692f31269489a8a1b177",
+  "COPYING.winstorecompat.txt": "fa7368d1f93d890c173177475d8ec7aff265a7d08f1f364d66f74d138978ce36",
+  "LICENSE.txt": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+  "LLVM-MinGW.txt": "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee",
+  "bin/ffmpeg.exe": "402ee770c8f453d493208b699830c5b4f5ddd51cd0f07d3c72c5867b32b8defd",
+  "bin/ffprobe.exe": "1c8b0e028b9b70426b5108b1c724567d331ac5de70a2e3018e61a6849a92bf9d"
+}

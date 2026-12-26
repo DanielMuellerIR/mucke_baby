@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Root, [string]$Iscc, [string]$CertificateThumbprint)
+param([Parameter(Mandatory)][string]$Root, [string]$Audio = "$Root\deps\ffmpeg", [string]$Iscc, [string]$CertificateThumbprint)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Root = [IO.Path]::GetFullPath($Root)
@@ -25,10 +25,18 @@ Get-ChildItem "$deps\vlc\plugins" -File -Recurse -Filter '*.dll' | ForEach-Objec
     New-Item $dir -ItemType Directory -Force | Out-Null
     Copy-Item -LiteralPath $_.FullName -Destination $dir
 }
-Copy-Item "$deps\ffmpeg\bin\ffmpeg.exe","$deps\ffmpeg\bin\ffprobe.exe" $runtime
+Copy-Item "$Audio\bin\ffmpeg.exe","$Audio\bin\ffprobe.exe" $runtime
 Copy-Item "$repo\LICENSE","$repo\THIRD-PARTY.md","$repo\linux\resources\fonts\OFL.txt" $licenses
 Copy-Item "$deps\vlc\COPYING.txt" "$licenses\VLC.txt"
-Copy-Item "$deps\ffmpeg\LICENSE.txt" "$licenses\FFmpeg.txt"
+Copy-Item "$Audio\LICENSE.txt" "$licenses\FFmpeg.txt"
+Copy-Item "$PSScriptRoot\VC-Runtime-*.txt" $licenses
+if ($Audio -ne "$deps\ffmpeg") {
+    $pinsPath = "$PSScriptRoot\audio.json"
+    Copy-Item $pinsPath,"$PSScriptRoot\build-audio.sh" $licenses
+    foreach ($name in (Get-Content $pinsPath -Raw | ConvertFrom-Json -AsHashtable).Keys) {
+        if ($name -like '*.txt' -and $name -ne 'LICENSE.txt') { Copy-Item -LiteralPath "$Audio\$name" -Destination $licenses }
+    }
+}
 Copy-Item "$deps\vlc\AUTHORS.txt","$deps\vlc\THANKS.txt" $licenses
 Copy-Item "$deps\qt\sbom\*.cdx.json","$repo\windows\dependencies.json" $licenses
 & "$runtime\ffmpeg.exe" -hide_banner -buildconf 2>&1 | ForEach-Object { $_.ToString() } |

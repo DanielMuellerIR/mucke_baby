@@ -20,7 +20,7 @@ function Get-PlistValue([string]$Name) {
 $key = [Convert]::FromBase64String((Get-PlistValue 'SUPublicEDKey'))
 $feed = [uri]::new([uri](Get-PlistValue 'SUFeedURL'), 'windows-x64.json')
 if ($key.Length -ne 32 -or $feed.Scheme -ne 'https') { throw 'Ungültige Sparkle-Konfiguration.' }
-& "$PSScriptRoot\build-windows.ps1" -Root $Root -Jobs $Jobs -Offline:$Offline -Iscc $Iscc `
+& "$PSScriptRoot\build-windows.ps1" -Root $Root -Jobs $Jobs -ReleaseAudio -Offline:$Offline -Iscc $Iscc `
     -FeedUrl $feed.AbsoluteUri -FeedPublicKey ([Convert]::ToHexString($key)) `
     -DownloadHosts 'github.com,release-assets.githubusercontent.com,objects.githubusercontent.com' `
     -CertificateThumbprint $CertificateThumbprint

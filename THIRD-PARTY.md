@@ -45,7 +45,7 @@ Lizenz- und Quellcodepflichten der darin tatsächlich mitgelieferten Komponenten
 
 ## Windows 11 x64
 
-Das lokale Installationspaket enthält die folgenden Fremdkomponenten.
+Das Installationspaket enthält die folgenden Fremdkomponenten.
 [Bezugsadressen und SHA-256-Werte](windows/dependencies.json) sowie die
 [Laufzeitdateien](windows/packaging/runtime.ps1) sind im Build festgelegt.
 Die Lizenztexte liegen im Unterordner `licenses` jeder Version.
@@ -62,20 +62,29 @@ Die Lizenztexte liegen im Unterordner `licenses` jeder Version.
   auch Plugins mit eigenen Lizenzbedingungen, darunter GPL-Komponenten.
   [Quellarchiv und Signaturen](https://download.videolan.org/pub/videolan/vlc/3.0.24/).
   Das Setup enthält auch die Autorenliste und Danksagungen von VideoLAN.
-- FFmpeg und FFprobe laufen als separate Programme. Der verwendete
-  [Windows-LGPL-Build](https://github.com/FFmpeg-Builds/FFmpeg-Builds)
-  beruht auf [FFmpeg](https://github.com/FFmpeg/FFmpeg/commit/aa9f7a5289).
-  Die [Build-Rezepte](https://github.com/FFmpeg-Builds/FFmpeg-Builds/commit/a205323295fe2ab7b3b7c459c73cd5b025fdce48)
-  und die im Paket enthaltene Datei `FFmpeg-buildconf.txt` beschreiben die Konfiguration.
+- FFmpeg und FFprobe laufen als eigenständige Programme unter LGPL-2.1
+  oder später. Das [Buildskript](windows/packaging/build-audio.sh) baut
+  [FFmpeg](https://github.com/FFmpeg/FFmpeg/commit/aa9f7a5289e6f597d472ac07999080a699975ce7)
+  ohne externe Codec-Bibliotheken und ohne Netzwerkzugriff für diese Werkzeuge.
+  Die Optionen stehen in `licenses/FFmpeg-buildconf.txt`. Das abweichende
+  FFmpeg-Archiv in `dependencies.json` dient lokalen Entwicklungsbuilds und
+  der Erzeugung von Testdateien.
 - [libsodium 1.0.23](https://github.com/jedisct1/libsodium/tree/1.0.23-RELEASE)
   wird für die Ed25519-Prüfung statisch eingebunden (ISC).
   [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0)
   wird als Header eingebunden (MIT).
-- Das Paket enthält die benötigten x64-Laufzeitdateien der Microsoft C++-
-  Werkzeuge. Die Systemcompiler für DirectX werden nicht mitgeliefert. Vor einer
-  Weitergabe sind die zugehörigen Weiterverteilungsrechte und Hinweise
-  sowie die vollständigen korrespondierenden Quellen aller betroffenen
-  Komponenten einschließlich Plugins und Buildoptionen bereitzustellen.
+- Die unveränderten x64-Laufzeitdateien aus Microsoft.VC143.CRT gehören
+  zu [Visual Studio 2022](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution).
+  Für sie gelten die [gesonderten Bedingungen](windows/packaging/VC-Runtime-de.txt).
+  DirectX-Systemcompiler werden nicht mitgeliefert.
+
+Die [Windows-Releases](https://github.com/DanielMuellerIR/mucke_baby/releases)
+enthalten die zugehörigen Quellarchive von Qt Base, den Qt-Übersetzungen,
+VLC einschließlich Plugin-Abhängigkeiten und FFmpeg. Im jeweiligen Git-Tag
+liegen die Buildskripte für App und Installation. Im Verzeichnis
+`versions/<Version>` der Installation können kompatible eigene Bibliotheken
+eingesetzt und Änderungen daran untersucht werden. Die Lizenz der Anwendung
+schränkt die Rechte aus den jeweiligen Komponentenlizenzen nicht ein.
 
 ## Schriften und Bilder
 

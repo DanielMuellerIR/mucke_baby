@@ -10,6 +10,7 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar. Der iPhone-Ableger hei�
 
 ## Download
 
+- **Windows 11 x64:** [Setup 1.10.26](https://github.com/DanielMuellerIR/mucke_baby/releases/download/v1.10.26/MuckeBaby-1.10.26-windows-x64.exe) für das aktuelle Konto. Das Zertifikat ist selbstsigniert. Windows kann beim ersten Start warnen. [Prüfsummen und Quellarchive](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.26)
 - **Linux x86-64:** [Version 1.10.19 herunterladen](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.19). Das TAR.GZ-Archiv enthält einen Installer für das eigene Benutzerkonto; Qt, libVLC 3 und FFmpeg kommen aus den Systempaketen. Die [Linux-Anleitung](docs/linux.md) beschreibt Prüfsumme, Abhängigkeiten und Installation mit `./install.sh`.
 - **macOS 14.2+, Apple Silicon:** [Signiertes und notarisiertes DMG, v1.10.19](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.19). Öffnen und *Mucke, Baby!* in den Programme-Ordner ziehen.
 
@@ -22,7 +23,6 @@ Mediensteuerung und eine Konsole. Die [Release-Version](windows/packaging/README
 prüft beim Start und alle 24 Stunden den signierten Updatefeed. Du kannst
 die automatische Suche abschalten oder unter **Hilfe → Nach Updates suchen**
 selbst starten. Die Installation beginnt erst nach deiner Bestätigung.
-Es gibt noch keinen öffentlichen Windows-Download.
 
 ## Linux
 

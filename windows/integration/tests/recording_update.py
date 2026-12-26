@@ -78,12 +78,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", type=Path, required=True, help="Fertiger Laufzeitordner")
     parser.add_argument("--launcher", type=Path, required=True, help="MuckeBabyLauncher.exe")
+    parser.add_argument("--ffmpeg", type=Path, help="FFmpeg mit libmp3lame für die Testdateien")
     options = parser.parse_args()
     runtime = options.runtime.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="Mucke Update ") as directory:
         root = Path(directory)
         require(shutil.disk_usage(root).free > 12 * 1024**3, "Zu wenig Platz für zwei Testpakete und Aufnahme")
-        audio, _, _ = make_audio(runtime / "ffmpeg.exe", root, False)
+        audio, _, _ = make_audio((options.ffmpeg or runtime / "ffmpeg.exe").resolve(strict=True), root, False)
         with RadioFixture(audio, {}) as radio:
             server = threading.Thread(target=radio.serve_forever, daemon=True)
             server.start()

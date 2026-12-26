@@ -1,0 +1,10 @@
+Microsoft Visual C++ Runtime (x64)
+
+These terms apply only to the Microsoft runtime files included with Mucke, Baby! Microsoft and its licensors retain their rights to those files.
+
+You may install and use the runtime files with this application. This permission does not include distributing the Microsoft files separately, changing them, removing notices or publishing them under another license. Redistribution requires appropriate rights from Microsoft. Do not circumvent technical restrictions or reverse engineer, decompile or disassemble the Microsoft files, except to the extent allowed by applicable law or license. Mandatory statutory rights remain unaffected.
+
+The application and its open-source components have their own licenses. You may replace the LGPL libraries and debug modifications to them. See the licenses directory in the installed version.
+
+https://visualstudio.microsoft.com/license-terms/vs2022-ga-community/
+https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution

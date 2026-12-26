@@ -7,7 +7,7 @@ Medienfunktionen wie die Linux-App. Die Windows-spezifischen Teile liegen in
 ## Lokaler Build
 
 Vorausgesetzt werden Windows 11 x64, PowerShell 7.2 oder neuer, Visual Studio
-2022 Build Tools mit C++-Desktopwerkzeugen, Windows SDK, CMake ab 3.24 und
+2022 (Community oder Build Tools) mit C++-Desktopwerkzeugen, Windows SDK, CMake ab 3.24 und
 Ninja. Inno Setup 6 wird nur für die Installationsdatei benötigt.
 In einer eigenen PowerShell-Sitzung im Projektordner ausführen.
 
@@ -93,11 +93,13 @@ verwenden temporäre Profile. Der Audiotest spielt synthetische Töne.
 
 ```powershell
 .\windows\integration\tests\app-cli.ps1 -AppExe "$runtime\MuckeBaby.exe" -CliExe "$runtime\mucke-baby.exe"
-python .\windows\integration\tests\radio_runtime.py --app "$runtime\MuckeBaby.exe" --ffmpeg "$runtime\ffmpeg.exe" --hls --timeshift
-python .\windows\integration\tests\recording_update.py --runtime "$runtime" --launcher .\build\windows\build\MuckeBabyLauncher.exe
+python .\windows\integration\tests\radio_runtime.py --app "$runtime\MuckeBaby.exe" --ffmpeg ".\build\windows\deps\ffmpeg\bin\ffmpeg.exe" --hls --timeshift
+python .\windows\integration\tests\recording_update.py --runtime "$runtime" --launcher .\build\windows\build\MuckeBabyLauncher.exe --ffmpeg ".\build\windows\deps\ffmpeg\bin\ffmpeg.exe"
 .\windows\visual\capture.ps1 -Application "$runtime\MuckeBaby.exe" -Output C:\Pruefung\Bilder
 ```
 
+Das FFmpeg aus dem Entwicklungsordner erzeugt die MP3-Testdaten. Der Player
+verwendet für eigene Exporte die Werkzeuge aus dem getesteten Paket.
 Die Aufnahmeprobe startet den Player mit einem lokalen ICY-Sender. Zwei
 Kopien desselben Laufzeitpakets erhalten getrennte Versionsordner. Die
 Probe kontrolliert den fortlaufenden Mitschnitt beim Vorbereiten der

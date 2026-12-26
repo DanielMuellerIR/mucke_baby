@@ -71,7 +71,18 @@ Ed25519-Signatur des Feeds.
    $cert.Thumbprint
    ```
 
-2. Aus dem geprüften Quellstand im Projektordner bauen. Das Windows SDK
+2. Auf einem Mac mit GNU Make und den Kommandozeilenwerkzeugen
+   `./windows/packaging/build-audio.sh` ausführen. Das Skript prüft den
+   FFmpeg-Quellstand und LLVM-MinGW vor dem Entpacken. Den Inhalt von
+   `build/windows-audio` nach `build/windows/audio` auf dem Windows-Rechner
+   übertragen (bei eigenem `-Root` nach `<Root>\audio`). Der Release-Build
+   vergleicht alle Programm- und Lizenzdateien mit [audio.json](audio.json).
+   Bei einem Wechsel von FFmpeg oder der Toolchain beide Programme neu
+   prüfen und die Hashes zusammen mit dem Rezept aktualisieren.
+
+   In einer x64-Entwicklerkonsole von Visual Studio 2022 mit Berechtigung
+   zur Weitergabe der C++-Laufzeit aus dem geprüften Quellstand bauen.
+   Das Windows SDK
    liefert SignTool. Der Release-Build übernimmt die Basisadresse und den
    öffentlichen Schlüssel aus `Resources/Info.plist`. Die Tests müssen bestehen.
    Das Setup liegt anschließend unter `build/windows/setup`. Die letzte Zeile
@@ -105,7 +116,12 @@ Ed25519-Signatur des Feeds.
    Freigabe `./release-windows.sh --upload-draft` für einen vorhandenen,
    zum lokalen Commit passenden GitHub-Entwurf mit Tag `v<VERSION>` verwenden.
    Der Befehl überprüft das Paket erneut, überschreibt keine Assets und
-   veröffentlicht den Entwurf nicht. Bei einem Teilfehler die Dateien im
+   veröffentlicht den Entwurf nicht. Zum selben Entwurf die unveränderten
+   Quellarchive von Qt Base und Qt Translations in der Paketversion,
+   den FFmpeg-Quellstand aus dem Buildskript sowie das VLC-Quellpaket
+   mit den passenden Plugin-Abhängigkeiten und Baurezepten hochladen.
+   SHA-256-Werte aller Dateien im Entwurf mit den lokalen Dateien abgleichen.
+   Bei einem Teilfehler die Dateien im
    Entwurf einzeln abgleichen und nur fehlende Assets ergänzen.
 
 5. Nach Veröffentlichung des vollständigen Entwurfs stellt der

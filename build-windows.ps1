@@ -6,6 +6,7 @@ param(
     [string]$CertificateThumbprint,
     [switch]$Offline,
     [switch]$SkipTests,
+    [switch]$ReleaseAudio,
     [string]$FeedUrl = '',
     [string]$FeedPublicKey = '',
     [string]$DownloadHosts = '',
@@ -33,9 +34,19 @@ try {
         }
     }
     & "$PSScriptRoot\windows\dependencies.ps1" -Root $Root -Offline:$Offline
-    $env:PATH = "$deps\qt\bin;$deps\vlc;$deps\ffmpeg\bin;$env:PATH"
+    $audio = "$deps\ffmpeg"
+    if ($ReleaseAudio) {
+        $audio = "$Root\audio"
+        $pins = Get-Content "$PSScriptRoot\windows\packaging\audio.json" -Raw | ConvertFrom-Json -AsHashtable
+        foreach ($item in $pins.GetEnumerator()) {
+            if ((Get-FileHash -LiteralPath "$audio\$($item.Key)" -Algorithm SHA256).Hash -ne $item.Value) {
+                throw "Falsche Prüfsumme im FFmpeg-Paket: $($item.Key)"
+            }
+        }
+    }
+    $env:PATH = "$deps\qt\bin;$deps\vlc;$audio\bin;$env:PATH"
     $tests = if ($SkipTests) { 'OFF' } else { 'ON' }
-    & cmake -S "$PSScriptRoot\windows" -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMUCKE_DEPS=$deps" `
+    & cmake -S "$PSScriptRoot\windows" -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMUCKE_DEPS=$deps" "-DMUCKE_AUDIO:PATH=$audio" `
         "-DMUCKE_BUILD_TESTS=$tests" -DMUCKE_PROBES_ONLY=OFF "-DMUCKE_WINDOWS_FEED_URL=$FeedUrl" `
         "-DMUCKE_WINDOWS_FEED_PUBLIC_KEY_HEX=$FeedPublicKey" "-DMUCKE_WINDOWS_DOWNLOAD_HOSTS=$DownloadHosts"
     if ($LASTEXITCODE) { throw 'CMake-Konfiguration fehlgeschlagen.' }
@@ -45,7 +56,7 @@ try {
         & ctest --test-dir $build --output-on-failure --timeout 120
         if ($LASTEXITCODE) { throw 'Windows-Tests fehlgeschlagen.' }
     }
-    & "$PSScriptRoot\windows\packaging\runtime.ps1" -Root $Root -Iscc $Iscc -CertificateThumbprint $CertificateThumbprint
+    & "$PSScriptRoot\windows\packaging\runtime.ps1" -Root $Root -Audio $audio -Iscc $Iscc -CertificateThumbprint $CertificateThumbprint
 } finally {
     $env:PATH = $originalPath
 }

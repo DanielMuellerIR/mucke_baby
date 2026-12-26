@@ -3,7 +3,10 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 1.10.26 — 2026-12-26
+
+- Erstes öffentliches Windows-Paket mit separaten FFmpeg-Werkzeugen für
+  den lokalen Export und den zugehörigen Quellarchiven.
 
 - Black MIDI ist unter macOS, Linux und Windows voreingestellt. Gespeicherte
   Themes bleiben erhalten.

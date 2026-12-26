@@ -71,4 +71,4 @@ Fensterrahmen ausschneiden. Native Fensterknöpfe, Dateidialoge und
 Textglättung dürfen abweichen. Sichtbare Restunterschiede zusammen mit
 Ausschnitt, Aufwand und Auswirkung der Abnahme vorlegen. Bei abgeschnittenen
 Befehlen, überlagerten Zielen oder verlorenen Bedienaktionen bleibt der Fall
-offen. Nur von Daniel geprüfte Windows-Bilder als spätere Referenz verwenden.
+offen. Nur abgenommene Windows-Bilder als spätere Referenz verwenden.

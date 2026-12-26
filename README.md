@@ -10,6 +10,7 @@ The interface is available in German and English. The iPhone sibling is [Baby, M
 
 ## Download
 
+- **Windows 11 x64:** [Download installer 1.10.26](https://github.com/DanielMuellerIR/mucke_baby/releases/download/v1.10.26/MuckeBaby-1.10.26-windows-x64.exe) for your user account. The certificate is self-signed. Windows may display a warning on first launch. [Checksums and source archives](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.26)
 - **Linux x86-64:** [Download version 1.10.19](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.19). The TAR.GZ archive includes a per-user installer; Qt, libVLC 3 and FFmpeg come from system packages. Follow the [Linux guide](docs/linux.md) to check the checksum, install dependencies and run `./install.sh`.
 - **macOS 14.2+, Apple Silicon:** [Download the signed and notarized DMG, v1.10.19](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.19). Open it and drag *Mucke, Baby!* into Applications.
 
@@ -21,7 +22,7 @@ and history, recording and export, timeshift for verified formats, media
 controls and a command-line client. [Release builds](windows/packaging/README.md)
 check the signed update feed on startup and every 24 hours. You can turn off
 automatic checks or use **Help → Check for updates** at any time.
-Installation requires your approval. There is no public Windows download yet.
+Installation requires your approval.
 
 ## Linux
 

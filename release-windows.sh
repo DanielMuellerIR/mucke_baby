@@ -16,9 +16,9 @@ if [[ $# == 1 ]]; then
     python3 windows/update/pages.py verify-windows --path "$out" --tag "$tag" --repository "$repo"
     status=$(git status --porcelain)
     head=$(git rev-parse HEAD)
-    [[ -z "$status" && "$(git rev-parse "$tag^{commit}")" == "$head" ]] ||
+    [[ -z "$status" && "$(git rev-parse --verify "refs/tags/$tag^{commit}")" == "$head" ]] ||
         { echo "Sauberer, getaggter Release-Stand erforderlich." >&2; exit 1; }
-    [[ "$(gh api "repos/$repo/commits/$tag" --jq .sha)" == "$head" ]]
+    [[ "$(gh api "repos/$repo/commits/refs/tags/$tag" --jq .sha)" == "$head" ]]
     [[ "$(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft)" == true ]] ||
         { echo "Kein offener Release-Entwurf." >&2; exit 1; }
     gh release upload "$tag" -R "$repo" "$out/$name" "$out/windows-x64.json" "$out/windows-x64.json.sig"

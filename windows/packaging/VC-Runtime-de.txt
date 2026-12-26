@@ -1,0 +1,10 @@
+Microsoft Visual C++-Laufzeit (x64)
+
+Diese Bedingungen gelten nur für die mit Mucke, Baby! gelieferten Microsoft-Laufzeitdateien. Die Rechte daran verbleiben bei Microsoft und seinen Lizenzgebern.
+
+Du darfst die Laufzeitdateien zusammen mit dieser Anwendung installieren und nutzen. Diese Erlaubnis umfasst weder die separate Weitergabe noch das Ändern der Microsoft-Dateien, das Entfernen von Hinweisen oder die Veröffentlichung unter einer anderen Lizenz. Für die Weitergabe sind entsprechende Rechte von Microsoft erforderlich. Technische Beschränkungen darfst du nicht umgehen und die Microsoft-Dateien nicht zurückentwickeln, dekompilieren oder disassemblieren, soweit Gesetz oder Lizenz dies nicht zulassen. Zwingende gesetzliche Rechte bleiben unberührt.
+
+Für die Anwendung und ihre Open-Source-Bestandteile gelten eigene Lizenzen. Du darfst die LGPL-Bibliotheken austauschen und Änderungen daran untersuchen. Die Lizenztexte liegen im Ordner licenses der installierten Version.
+
+https://visualstudio.microsoft.com/license-terms/vs2022-ga-community/
+https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution
