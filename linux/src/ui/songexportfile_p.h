@@ -30,9 +30,15 @@ inline QString safeBase(const Track &track) {
     name = name.simplified();
     while (name.startsWith('.') || name.startsWith(' '))
         name.remove(0, 1);
+    // Nur vollständige Unicode-Zeichen übernehmen. Auch durch die Kürzung
+    // kann ein Punkt oder Leerzeichen ans Ende rücken.
+    const auto utf8 = name.toUtf8();
+    if (utf8.size() > 160) {
+        qsizetype end = 160;
+        while ((utf8[end] & 0xc0) == 0x80) --end;
+        name = QString::fromUtf8(utf8.constData(), end);
+    }
     while (name.endsWith('.') || name.endsWith(' '))
-        name.chop(1);
-    while (name.toUtf8().size() > 160)
         name.chop(1);
 #ifdef Q_OS_WIN
     if (!name.isEmpty() && !Ntfs::validName(name.toStdWString())) name.prepend('_');
@@ -61,7 +67,7 @@ inline PublishResult publishExact(const QString &source, const QString &director
     if (base.isEmpty() || base.startsWith('.') || !Ntfs::validName(base.toStdWString()))
         return failure(germanOrEnglish("Ungültiger Dateiname", "Invalid filename"));
     const auto target = Ntfs::Directory::open(directory.toStdWString());
-    const auto result = WindowsFile::publishCopy(source, target, base + ".m4a", &cancelled);
+    const auto result = WindowsFile::publishNumberedCopy(source, target, base + ".m4a", cancelled);
     if (result.isEmpty() && !cancelled.load())
         return failure(germanOrEnglish("Die Datei konnte nicht sicher gespeichert werden.", "Could not save the file safely."));
     return {result, {}, result.isEmpty()};

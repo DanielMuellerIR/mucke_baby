@@ -97,6 +97,13 @@ class SongExportTest final : public QObject {
         const QString base = SongExportFile::safeBase(t);
         QVERIFY(!base.startsWith('.')); QVERIFY(!base.contains('/')); QVERIFY(!base.contains('\\')); QVERIFY(!base.contains('\n'));
         t.artist = ""; t.title = ".."; QCOMPARE(SongExportFile::safeBase(t), QString("Mucke"));
+        const QString prefix(159, 'a');
+        for (const auto &suffix : {QString(" more"), QString(".more"), QString("ä"), QString("🎵")}) {
+            t.title = prefix + suffix;
+            QCOMPARE(SongExportFile::safeBase(t), prefix);
+        }
+        t.title = QString(156, 'a') + "🎵!";
+        QCOMPARE(SongExportFile::safeBase(t), t.title.chopped(1));
         const QString source = sourceDir.filePath("prepared.m4a");
         QFile f(source); QVERIFY(f.open(QIODevice::WriteOnly));
         const QByteArray bytes = QByteArray(600000, '\x42') + "M4A fixture";

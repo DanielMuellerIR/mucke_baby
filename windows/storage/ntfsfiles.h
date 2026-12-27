@@ -326,13 +326,13 @@ inline bool remove(HANDLE file) {
     return regular(file) && SetFileInformationByHandle(file, FileDispositionInfo, &info, sizeof(info));
 }
 
-inline bool publish(HANDLE file, const Directory &directory, std::wstring_view name) {
+inline bool publishFrom(HANDLE file, const Directory &source, const Directory &directory, std::wstring_view name) {
     const auto destination = directory.childPath(name);
-    if (destination.empty() || destination.size() >= 32763 || !regular(file) || !directory.contains(file))
+    if (destination.empty() || destination.size() >= 32763 || !regular(file) || !source.contains(file))
         return false;
     const auto path = destination.size() >= MAX_PATH ? nativePath(destination) : destination;
-    // Die Stagingdatei liegt im gehaltenen Zielordner. Dieser Ordner kann
-    // deshalb während der Win32-Umbenennung nicht selbst zum Reparse-Punkt werden.
+    // Beide Ordner sind bis zur Umbenennung gegen Austausch geschützt.
+    // Auf einem anderen Volume scheitert die Operation ohne Kopier-Fallback.
     const DWORD bytes = DWORD(path.size() * sizeof(wchar_t));
     const DWORD size = DWORD(sizeof(FILE_RENAME_INFO)) + bytes;
     // new liefert die für FILE_RENAME_INFO nötige Ausrichtung.
@@ -343,5 +343,8 @@ inline bool publish(HANDLE file, const Directory &directory, std::wstring_view n
     info->FileNameLength = bytes;
     std::memcpy(info->FileName, path.data(), bytes);
     return SetFileInformationByHandle(file, FileRenameInfo, info, size);
+}
+inline bool publish(HANDLE file, const Directory &directory, std::wstring_view name) {
+    return publishFrom(file, directory, directory, name);
 }
 } // namespace Mucke::Ntfs

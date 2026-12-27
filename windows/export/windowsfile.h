@@ -43,8 +43,8 @@ struct Source {
 };
 // Kopieren und Veröffentlichen bleiben getrennt. Auch ein konkurrierender
 // Speichervorgang kann dadurch keine bestehende Datei ersetzen.
-inline QString publishCopy(const QString &source, const Ntfs::Directory &target, const QString &name,
-                           const std::atomic_bool *cancel = nullptr) {
+inline QString publishNumberedCopy(const QString &source, const Ntfs::Directory &target, const QString &name,
+                           const std::atomic_bool &cancel) {
     const QFileInfo path(source);
     Source held;
     if (!target || !Ntfs::validName(name.toStdWString()) || !held.open(path.absolutePath(), path.fileName()))
@@ -58,7 +58,7 @@ inline QString publishCopy(const QString &source, const Ntfs::Directory &target,
     } cleanup{file.get()};
     QByteArray data(256 * 1024, Qt::Uninitialized);
     for (qint64 left = held.size; left > 0;) {
-        if (cancel && cancel->load()) return {};
+        if (cancel.load()) return {};
         const auto count = size_t(qMin<qint64>(left, data.size()));
         if (!Ntfs::readAll(held.file.get(), data.data(), count) || !Ntfs::writeAll(file.get(), data.constData(), count))
             return {};
@@ -66,8 +66,8 @@ inline QString publishCopy(const QString &source, const Ntfs::Directory &target,
     }
     if (!held.unchanged() || !FlushFileBuffers(file.get())) return {};
     const int dot = name.lastIndexOf('.');
-    for (int n = 1; n <= (cancel ? 100000 : 1); ++n) {
-        if (cancel && cancel->load()) return {};
+    for (int n = 1; n <= 100000; ++n) {
+        if (cancel.load()) return {};
         const QString candidate = n == 1 ? name : name.left(dot) + QString(" (%1)").arg(n) + name.mid(dot);
         if (Ntfs::publish(file.get(), target, candidate.toStdWString())) {
             cleanup.handle = nullptr;

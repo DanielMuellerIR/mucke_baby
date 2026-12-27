@@ -399,14 +399,13 @@ public:
             pendingShiftStart = true; positionTimer->start(); setShiftStatus(germanOrEnglish("Timeshift-Puffer wird aufgebaut…", "Building timeshift buffer…")); startReader(url); publish(); return;
         }
         if (state.timeshiftEnabled && MediaPrivate::isHLS({}, url)) setShiftStatus(germanOrEnglish("HLS unterstützt ausschließlich Live-Wiedergabe", "HLS supports live playback only"));
-        startDirectOutput();
-        if (!stationPreview) startReader(url);
+        if (startDirectOutput() && !stationPreview) startReader(url);
         publish();
     }
-    void startDirectOutput() {
+    bool startDirectOutput() {
         resetAACVerification();
         pendingShiftStart = false; pendingLiveJump = false; releasePlayer();
-        if (!ensurePlayer()) { fail(germanOrEnglish("Nativer Audioausgang nicht verfügbar", "Native audio output unavailable")); return; }
+        if (!ensurePlayer()) { fail(germanOrEnglish("Nativer Audioausgang nicht verfügbar", "Native audio output unavailable")); return false; }
         outputExpired = false;
         if (!shiftBuffer && positionTimer) positionTimer->stop();
         state.state = PlaybackState::Buffering; state.timeshiftPaused = false;
@@ -415,11 +414,12 @@ public:
         if (!state.previewActive && !liveTrack.id.isEmpty()) { state.heardTrack = liveTrack; state.heardTrack.heardAt = QDateTime::currentDateTimeUtc(); }
         const QUrl url = resolvedURL;
         const QByteArray encoded = url.toEncoded(); libvlc_media_t *media = libvlc_media_new_location(instance, encoded.constData());
-        if (!media) { fail(germanOrEnglish("Stream kann nicht geöffnet werden", "Cannot open stream")); return; }
+        if (!media) { fail(germanOrEnglish("Stream kann nicht geöffnet werden", "Cannot open stream")); return false; }
         libvlc_media_add_option(media, ":no-video"); const QByteArray agent = ":http-user-agent=" + userAgent(); libvlc_media_add_option(media, agent.constData());
         libvlc_media_player_set_media(player, media); hasOutputMedia = true; libvlc_media_release(media); attachEvents(); libvlc_audio_set_mute(player, 0); applyVolume(); applyEqualizer();
-        if (libvlc_media_player_play(player) != 0) { scheduleRetry(); return; }
+        if (libvlc_media_player_play(player) != 0) { scheduleRetry(); return false; }
         if (visualizationRequested) monitor->setActive(true);
+        return true;
     }
     void scheduleRetry() {
         if (playbackRetry.pending())
@@ -477,6 +477,7 @@ public:
             if (ok && (interval <= 0 || interval > 16 * 1024 * 1024)) { abortReply(reader); state.error = germanOrEnglish("Ungültiges ICY-Metadatenintervall", "Invalid ICY metadata interval"); if (pendingShiftStart) startDirectOutput(); publish(); return; }
             audioOnlyReader = !ok;
             if (state.timeshiftEnabled && !state.previewActive && !shiftBuffer) beginTimeshift(reply->header(QNetworkRequest::ContentTypeHeader).toString());
+            if (current != receptionGeneration || reply != reader) return;
             if (audioOnlyReader && !state.recordRequested && !shiftBuffer && aacProbeStage == AACProbeStage::None) { abortReply(reader); return; }
             parser = std::make_unique<MediaPrivate::ICYParser>(ok ? int(interval) : 0); receiving = true;
         });
@@ -502,16 +503,20 @@ public:
         // Pro Event höchstens 256 KiB verarbeiten, damit Stop und Timer auch bei schnellen Servern drankommen.
         for (int i = 0; i < 8 && reply->bytesAvailable() > 0; ++i) {
             bool bufferRejected = false;
+            QString probeError;
             parsingAudio = true;
-            parser->feed(reply->read(32768), [this, &bufferRejected](const QByteArray &audio) {
+            parser->feed(reply->read(32768), [this, &bufferRejected, &probeError](const QByteArray &audio) {
                 recorder.audio(audio);
                 const QDateTime now = QDateTime::currentDateTimeUtc();
-                if (aacProbeStage != AACProbeStage::None) collectAACProbe(audio, now);
+                if (!probeError.isEmpty()) return;
+                if (aacProbeStage != AACProbeStage::None) probeError = collectAACProbe(audio, now);
                 else if (shiftBuffer && state.timeshiftEnabled && !shiftBuffer->append(audio, now)) bufferRejected = true;
             }, [this](const QString &title) { receiveTitle(title); });
             parsingAudio = false;
             // Die Parser-Callbacks dürfen den laufenden Parser nicht freigeben.
-            if (bufferRejected) fallbackUnsupportedBuffer();
+            if (current != receptionGeneration || reply != reader) return;
+            if (!probeError.isEmpty()) failAACProbe(std::move(probeError));
+            else if (bufferRejected) fallbackUnsupportedBuffer();
             if (!parser || current != receptionGeneration || reply != reader) return;
         }
         if (reply->bytesAvailable() > 0) QTimer::singleShot(0, this, [this, reply, current] { drainReader(reply, current); });
@@ -675,31 +680,34 @@ public:
         stopUnneededAudioReader();
         publish();
     }
-    void collectAACProbe(const QByteArray &bytes, QDateTime date) {
+    QString collectAACProbe(const QByteArray &bytes, QDateTime date) {
         if (aacPrefix.size() + bytes.size() > 256 * 1024 || pendingAAC.size() >= 512 || aacProbeClock.elapsed() > 2000) {
-            failAACProbe(germanOrEnglish("AAC-Prüfung überschreitet den begrenzten Vorlauf; Live-Wiedergabe wird verwendet", "AAC verification exceeded its bounded prefix; playing live")); return;
+            return germanOrEnglish("AAC-Prüfung überschreitet den begrenzten Vorlauf; Live-Wiedergabe wird verwendet", "AAC verification exceeded its bounded prefix; playing live");
         }
         aacPrefix.append(bytes); pendingAAC.append({bytes, date, liveTrack});
-        if (aacProbeStage == AACProbeStage::Collecting && (aacPrefix.size() >= 8192 || (aacProbeClock.elapsed() >= 750 && aacPrefix.size() >= 2048))) startAACProbe();
+        if (aacProbeStage == AACProbeStage::Collecting && (aacPrefix.size() >= 8192 || (aacProbeClock.elapsed() >= 750 && aacPrefix.size() >= 2048)))
+            return startAACProbe();
+        return {};
     }
-    void startAACProbe() {
+    QString startAACProbe() {
         aacExpectedRate = MediaPrivate::encodedAACSampleRate(aacPrefix);
-        if (aacExpectedRate == 0) return;
-        if (!QDir().mkpath(cacheDirectory)) { failAACProbe(germanOrEnglish("Speicher für AAC-Prüfung nicht verfügbar; Live-Wiedergabe wird verwendet", "AAC verification storage unavailable; playing live")); return; }
+        if (aacExpectedRate == 0) return {};
+        if (!QDir().mkpath(cacheDirectory)) { return germanOrEnglish("Speicher für AAC-Prüfung nicht verfügbar; Live-Wiedergabe wird verwendet", "AAC verification storage unavailable; playing live"); }
         aacProbeDirectory = std::make_unique<QTemporaryDir>(QDir(cacheDirectory).filePath("aac-probe-XXXXXX"));
-        if (!aacProbeDirectory->isValid()) { failAACProbe(germanOrEnglish("AAC-Decoderprüfung kann nicht vorbereitet werden; Live-Wiedergabe wird verwendet", "Cannot prepare AAC decoder verification; playing live")); return; }
+        if (!aacProbeDirectory->isValid()) { return germanOrEnglish("AAC-Decoderprüfung kann nicht vorbereitet werden; Live-Wiedergabe wird verwendet", "Cannot prepare AAC decoder verification; playing live"); }
         const QString path = QDir(aacProbeDirectory->path()).filePath("probe.aac"); QFile file(path);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(aacPrefix) != aacPrefix.size()) { failAACProbe(germanOrEnglish("AAC-Prüfvorlauf kann nicht geschrieben werden; Live-Wiedergabe wird verwendet", "Cannot write AAC verification prefix; playing live")); return; }
+        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(aacPrefix) != aacPrefix.size()) { return germanOrEnglish("AAC-Prüfvorlauf kann nicht geschrieben werden; Live-Wiedergabe wird verwendet", "Cannot write AAC verification prefix; playing live"); }
         file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner); file.close();
         libvlc_media_t *media = libvlc_media_new_path(instance, QDir::toNativeSeparators(path).toUtf8().constData());
-        if (!media) { failAACProbe(germanOrEnglish("AAC-Decoderformat kann nicht geprüft werden; Live-Wiedergabe wird verwendet", "Cannot inspect AAC decoder format; playing live")); return; }
+        if (!media) { return germanOrEnglish("AAC-Decoderformat kann nicht geprüft werden; Live-Wiedergabe wird verwendet", "Cannot inspect AAC decoder format; playing live"); }
         libvlc_media_add_option(media, ":demux=aac"); libvlc_media_add_option(media, ":file-caching=0"); libvlc_media_add_option(media, ":no-video");
         aacProbeStage = AACProbeStage::Decoding;
         libvlc_media_player_set_media(player, media); hasOutputMedia = true; libvlc_media_release(media); attachEvents(); libvlc_audio_set_mute(player, 1);
         if (libvlc_audio_set_volume(player, 0) != 0 || libvlc_audio_get_volume(player) != 0 || libvlc_audio_get_mute(player) != 1) {
-            failAACProbe(germanOrEnglish("AAC-Decoderprüfung kann nicht sicher stummgeschaltet werden; Live-Wiedergabe wird verwendet", "AAC decoder verification cannot be muted safely; playing live")); return;
+            return germanOrEnglish("AAC-Decoderprüfung kann nicht sicher stummgeschaltet werden; Live-Wiedergabe wird verwendet", "AAC decoder verification cannot be muted safely; playing live");
         }
-        if (libvlc_media_player_play(player) != 0) failAACProbe(germanOrEnglish("AAC-Decoderprüfung kann nicht starten; Live-Wiedergabe wird verwendet", "AAC decoder verification cannot start; playing live"));
+        if (libvlc_media_player_play(player) != 0) return germanOrEnglish("AAC-Decoderprüfung kann nicht starten; Live-Wiedergabe wird verwendet", "AAC decoder verification cannot start; playing live");
+        return {};
     }
     void finishAACProbe() {
         const unsigned actualRate = decodedRate();
@@ -1056,8 +1064,15 @@ public:
         }
         if (ok) {
 #ifdef Q_OS_WIN
-            const int result = WindowsFile::publishCopy(exportTemporaryPath, exportSource->destination,
-                                                          QFileInfo(exportJob.output).fileName()).isEmpty() ? -1 : 0;
+            // FFmpeg schreibt bereits auf das Zielvolume. Eine zweite Kopie
+            // würde Empfang und Stop auf dem Medien-Thread blockieren.
+            const auto staging = Ntfs::Directory::open(exportDirectory->path().toStdWString());
+            const auto file = staging.openFile(QFileInfo(exportTemporaryPath).fileName().toStdWString(),
+                                               GENERIC_READ | DELETE, FILE_SHARE_READ, OPEN_EXISTING);
+            const auto &target = exportSource->destination;
+            const auto name = QFileInfo(exportJob.output).fileName().toStdWString();
+            const int result = file && Ntfs::stamp(file.get()).size > 0
+                && Ntfs::publishFrom(file.get(), staging, target, name) ? 0 : -1;
 #else
             const QByteArray source = QFile::encodeName(exportTemporaryPath), target = QFile::encodeName(exportJob.output);
             // Ein fertiger Export erscheint atomar. Selbst ein zwischenzeitlich angelegtes Ziel bleibt erhalten.
