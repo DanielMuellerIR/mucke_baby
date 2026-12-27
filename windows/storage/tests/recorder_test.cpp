@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -124,6 +125,27 @@ bool createGenerations(const QString &path, Generations &generations) {
         generations.secondFile = directory.filePath(writer.list().last().file);
     }
     return writeFile(generations.previous, generations.older);
+}
+
+bool lockedAudio(const QString &path) {
+    Generations generations;
+    if (!createGenerations(path, generations)) return false;
+    const auto before = readFile(generations.current);
+    {
+        const auto directory = Directory::open(path.toStdWString());
+        const auto writer = directory.openFile(QFileInfo(generations.secondFile).fileName().toStdWString(),
+                                               GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING);
+        if (!check(bool(writer), "hold recording for writing")) return false;
+        Recorder blocked(path);
+        blocked.initialize();
+        if (!check(!record(blocked, "blocked") && readFile(generations.current) == before
+                       && readFile(generations.previous) == generations.older,
+                   "a sharing violation preserves both index generations")) return false;
+    }
+    Recorder recovered(path);
+    recovered.initialize();
+    return check(recovered.list().size() == 2 && sameAudio(recovered, generations.secondID, audio)
+                     && record(recovered, "after-unlock"), "reopen after unlocking without losing metadata");
 }
 
 bool damagedPrevious(const QString &path) {
@@ -260,5 +282,6 @@ int main(int argc, char **argv) {
     const bool current = damagedCurrent(path.filePath("damaged-current"));
     const bool unsafe = unsafePrevious(path.filePath("unsafe-previous"));
     const bool both = bothDamaged(path.filePath("both-damaged"));
-    return regular && interrupted && previous && current && unsafe && both ? 0 : 1;
+    const bool locked = lockedAudio(path.filePath("locked-audio"));
+    return locked && regular && interrupted && previous && current && unsafe && both ? 0 : 1;
 }

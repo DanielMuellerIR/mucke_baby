@@ -73,6 +73,7 @@ struct Recorder::IndexContents {
     QVector<Recording> recordings;
     QVector<RecordingBoundary> boundaries;
 #ifdef Q_OS_WIN
+    bool audioUnavailable = false;
     QHash<QString, QString> identities;
 #endif
 };
@@ -165,7 +166,7 @@ bool Recorder::load() {
 #ifdef Q_OS_WIN
     struct Generation {
         Ntfs::FileStamp stamp;
-        bool missing = false;
+        bool missing = false, audioUnavailable = false;
         std::optional<IndexContents> contents;
     };
     const auto read = [this](std::wstring_view name) {
@@ -177,10 +178,14 @@ bool Recorder::load() {
         IndexContents decoded;
         if (result.stamp && decodeIndex(readIndex(file.get(), result.stamp), decoded))
             result.contents = std::move(decoded);
+        result.audioUnavailable = decoded.audioUnavailable;
         return result;
     };
     auto current = read(indexName);
     auto previous = read(previousIndexName);
+    // Eine gesperrte Aufnahme macht den Index weder unvollständig noch defekt.
+    // Bis zum erneuten Laden dürfen beide Generationen nicht rotiert werden.
+    if (current.audioUnavailable || previous.audioUnavailable) return false;
     auto &chosen = current.contents ? current.contents : previous.contents;
     if (!chosen)
         return current.missing && previous.missing;
@@ -264,8 +269,14 @@ bool Recorder::decodeIndex(const QByteArray &contents, IndexContents &decoded) c
             return false;
         seenIDs.insert(r.id);
         seenFiles.insert(key);
-        const auto file = storage->directory.openRead(r.file.toStdWString());
+        DWORD openError = ERROR_SUCCESS;
+        const auto file = storage->directory.openRead(r.file.toStdWString(), &openError);
+        if (!file && Ntfs::absent(openError)) continue;
         const auto info = Ntfs::stamp(file.get());
+        if (!info) {
+            decoded.audioUnavailable = true;
+            return false;
+        }
         if (fileIdentity(info) != storedIdentity)
             continue;
         decoded.identities.insert(r.id, storedIdentity);
