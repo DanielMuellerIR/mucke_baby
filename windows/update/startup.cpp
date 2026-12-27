@@ -7,6 +7,7 @@
 
 #include "startup.h"
 #include "../packaging/processargs.h"
+#include "../packaging/launcherwait.h"
 
 #include <charconv>
 #include <cstdint>
@@ -145,6 +146,8 @@ int runWindowsUpdateRestart(const std::vector<std::wstring> &arguments) {
         || parentId == GetCurrentProcessId()) return 1;
     HANDLE signals[]{app.get(), parent.get()};
     if (WaitForMultipleObjects(2, signals, TRUE, INFINITE) != WAIT_OBJECT_0) return 1;
+    // Der vom Setup gestartete Helfer wartet auf denselben alten Starter.
+    WindowsInstall::waitForLauncher(launcher.parent_path(), true);
     return startProcess(launcher, std::vector<std::wstring>(arguments.begin() + 2, arguments.end())) ? 0 : 1;
 }
 

@@ -99,6 +99,33 @@ void configureParser(QCommandLineParser &parser) {
     parser.addOption({"volume","Set volume, from 0 to 100","percent"});
     parser.addOption({"recording","Explicitly enable or disable stream recording","on|off"});
 }
+
+bool readCommand(const QCommandLineParser &parser, QJsonObject &command, int &duration) {
+    if(parser.isSet("play")) command.insert("play",parser.value("play"));
+    if(parser.isSet("stop")) command.insert("stop",true);
+    if(parser.isSet("pause")) command.insert("pause",true);
+    if(parser.isSet("volume")) {bool ok=false;int value=parser.value("volume").toInt(&ok);if(!ok||value<0||value>100){std::fprintf(stderr,"Volume must be 0..100\n");return false;}command.insert("volume",value);}
+    if(parser.isSet("recording")) {const auto value=parser.value("recording");if(value!="on"&&value!="off"){std::fprintf(stderr,"Recording must be on or off\n");return false;}command.insert("recording",value=="on");}
+    if(parser.isSet("status")) command.insert("status",true);
+    if (parser.isSet("quit-after")) {
+        bool ok = false;
+        duration = parser.value("quit-after").toInt(&ok);
+        if (!ok || duration < 1 || duration > 86400000) return false;
+    }
+    return true;
+}
+
+// Nur ein fehlender Empfänger erlaubt dem regulären Aufruf einen eigenen Start.
+int forwardCommand(const QCommandLineParser &parser, const QString &dataDir, const QJsonObject &command) {
+    const auto forwarded = command.isEmpty() ? QJsonObject{{"raise", true}} : command;
+    const auto response = sendControlRequest(dataDir, QJsonDocument(forwarded).toJson(QJsonDocument::Compact) + '\n', 350);
+    if (response.connected) {
+        if (response.bytes.isEmpty() || QJsonDocument::fromJson(response.bytes).object().contains("controlError")) return 1;
+        return parser.isSet("status") ? writeCLIOutput(response.bytes, 0) : 0;
+    }
+    if(parser.isSet("status")||parser.isSet("stop")||parser.isSet("pause")){std::fprintf(stderr,"No running MuckeBaby instance\n");return 1;}
+    return -1;
+}
 }
 int main(int argc,char **argv) {
 #ifdef Q_OS_WIN
@@ -126,6 +153,25 @@ int main(int argc,char **argv) {
         return writeCLIOutput(parser.helpText().toLocal8Bit(), 0);
     }
 #ifdef Q_OS_WIN
+    const bool validate = argc > 1 && std::strcmp(argv[1], "--mucke-validate-start") == 0;
+    if (validate || (argc > 1 && std::strcmp(argv[1], "--mucke-ipc-only") == 0)) {
+        QCoreApplication app(argc, argv);
+        QCommandLineParser parser;
+        configureParser(parser);
+        auto args = app.arguments();
+        args.removeAt(1);
+        QJsonObject command;
+        int duration = 0;
+        if (!parser.parse(args)) return 2;
+        if (parser.isSet("version")) return writeCLIOutput(QByteArrayLiteral("MuckeBaby " MUCKE_VERSION "\n"), 0);
+        if (parser.isSet("help") || parser.isSet("help-all")) return writeCLIOutput(parser.helpText().toLocal8Bit(), 0);
+        if (!readCommand(parser, command, duration)) return 2;
+        if (validate) return 0;
+        const auto directory = parser.isSet("data-dir")
+            ? QDir::cleanPath(QFileInfo(parser.value("data-dir")).absoluteFilePath()) : controlDataDirectory();
+        const int result = forwardCommand(parser, directory, command);
+        return result < 0 ? 1 : result;
+    }
     // Ein zweiter Aufruf des Starters darf während eines Versionswechsels
     // keine weitere, unbeaufsichtigte Instanz starten.
     if (argc == 2 && std::strcmp(argv[1], "--mucke-raise-existing") == 0) {
@@ -146,6 +192,9 @@ int main(int argc,char **argv) {
     QCommandLineParser parser;
     configureParser(parser);
     parser.process(app);
+    QJsonObject command;
+    int duration = 0;
+    if (!readCommand(parser, command, duration)) return 2;
     const bool hidden=parser.isSet("no-window");
     // Referenzbilder dürfen keine vorhandenen Profile laden oder verändern.
     std::unique_ptr<QTemporaryDir> shots;
@@ -158,6 +207,7 @@ int main(int argc,char **argv) {
         return QDir::cleanPath(parser.isSet(option) ? QFileInfo(parser.value(option)).absoluteFilePath() : fallback);
     };
     const QString dataDir = directory("data-dir", controlDataDirectory());
+    if (const auto result = forwardCommand(parser, dataDir, command); result >= 0) return result;
     const QString cacheDir = directory("cache-dir", QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/MuckeBaby");
     QString music = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
     if (music.isEmpty()) music = QDir::homePath() + "/Music";
@@ -175,20 +225,6 @@ int main(int argc,char **argv) {
             if (!target.open(QIODevice::WriteOnly) || target.write(bytes) != bytes.size()) return 1;
         }
     }
-    QJsonObject command;
-    if(parser.isSet("play")) command.insert("play",parser.value("play"));
-    if(parser.isSet("stop")) command.insert("stop",true);
-    if(parser.isSet("pause")) command.insert("pause",true);
-    if(parser.isSet("volume")) {bool ok=false;int value=parser.value("volume").toInt(&ok);if(!ok||value<0||value>100){std::fprintf(stderr,"Volume must be 0..100\n");return 2;}command.insert("volume",value);}
-    if(parser.isSet("recording")) {const auto value=parser.value("recording");if(value!="on"&&value!="off"){std::fprintf(stderr,"Recording must be on or off\n");return 2;}command.insert("recording",value=="on");}
-    if(parser.isSet("status")) command.insert("status",true);
-    const auto forwarded = command.isEmpty() ? QJsonObject{{"raise", true}} : command;
-    const auto response = sendControlRequest(dataDir, QJsonDocument(forwarded).toJson(QJsonDocument::Compact) + '\n', 350);
-    if (response.connected) {
-        if (response.bytes.isEmpty() || QJsonDocument::fromJson(response.bytes).object().contains("controlError")) return 1;
-        return parser.isSet("status") ? writeCLIOutput(response.bytes, 0) : 0;
-    }
-    if(parser.isSet("status")||parser.isSet("stop")||parser.isSet("pause")){std::fprintf(stderr,"No running MuckeBaby instance\n");return 1;}
 #ifdef Q_OS_WIN
     // Ein Taskleisten-Pin kann direkt auf die versionierte EXE zeigen.
     // Auch dieser Start muss die Installationssperre des Starters erben.
@@ -198,6 +234,7 @@ int main(int argc,char **argv) {
     if (!launched && package.cdUp() && package.dirName().compare("versions", Qt::CaseInsensitive) == 0 &&
         package.cdUp() && package.exists("mucke-install.state")) {
         const auto launcher = package.filePath("MuckeBabyLauncher.exe");
+        if (shots) return QProcess::execute(launcher, app.arguments().mid(1));
         return QProcess::startDetached(launcher, app.arguments().mid(1)) ? 0 : 1;
     }
 #endif
@@ -352,11 +389,11 @@ int main(int argc,char **argv) {
     if(!server.listen(serverName)){std::fprintf(stderr,"Cannot create local control socket\n");return 1;}
     QObject::connect(&server,&QLocalServer::newConnection,&app,[&]{
         while(auto *socket=server.nextPendingConnection()){
-            socket->setReadBufferSize(8193);
+            socket->setReadBufferSize(cliRequestLimit + 1);
             auto buffer=std::make_shared<QByteArray>();
             auto read=[&,socket,buffer]{
                 buffer->append(socket->readAll());
-                if(buffer->size()>8192){socket->disconnectFromServer();return;}
+                if(buffer->size() > cliRequestLimit){socket->disconnectFromServer();return;}
                 if(!buffer->contains('\n'))return;
                 const auto document=QJsonDocument::fromJson(buffer->left(buffer->indexOf('\n')));
                 const auto request = document.object();
@@ -406,7 +443,7 @@ int main(int argc,char **argv) {
         const auto target=store.station(settings.value(mode=="selected"?"selectedStationID":"lastStationID").toString());
         if(mode!="none"&&!target.id.isEmpty()&&target.enabled)QTimer::singleShot(0,&app,[&,target]{engine.play(target);});
     }
-    if(parser.isSet("quit-after")){bool ok=false;int duration=parser.value("quit-after").toInt(&ok);if(!ok||duration<1||duration>86400000)return 2;QTimer::singleShot(duration,&app,&QApplication::quit);}
+    if (duration) QTimer::singleShot(duration, &app, &QApplication::quit);
     writeState();
     return app.exec();
 }

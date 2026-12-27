@@ -59,6 +59,7 @@ Name: "{code:PackageDirectory}"; Flags: uninsalwaysuninstall
 [Files]
 Source: "{#LauncherExe}"; DestName: "MuckeStageCheck.exe"; Flags: dontcopy noencryption
 Source: "{#LauncherExe}"; DestDir: "{app}"; DestName: "MuckeBabyLauncher.exe"; Flags: onlyifdoesntexist
+Source: "{#LauncherExe}"; DestDir: "{code:PackageDirectory}"; DestName: "MuckeLauncherUpdate.exe"; Flags: ignoreversion
 Source: "{#RuntimeDir}\*"; DestDir: "{code:PackageDirectory}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -149,6 +150,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
   Installed, Candidate: String;
+  Deferred: Boolean;
 begin
   if CurStep <> ssPostInstall then
     Exit;
@@ -156,13 +158,20 @@ begin
   Candidate := PackageDirectory('') + '\MuckeBabyLauncher.new';
   { Nur ein unbenutzter Starter kann atomar ersetzt werden. Bei laufender
     App schreibt der bisherige Starter selbst den kompatiblen Zustand. }
+  Deferred := True;
   if FileCopy(ExpandConstant('{tmp}\MuckeStageCheck.exe'), Candidate, True) then
-    if ReplaceLauncher(Candidate, Installed, $00000009) = 0 then
+  begin
+    Deferred := ReplaceLauncher(Candidate, Installed, $00000009) = 0;
+    if Deferred then
       DeleteFile(Candidate);
+  end;
   StageFailed := not Exec(Installed, '--stage ' + PackageFolder,
     ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
   if not StageFailed then
     StageFailed := ResultCode <> 0;
+  if Deferred and not StageFailed then
+    StageFailed := not Exec(PackageDirectory('') + '\MuckeLauncherUpdate.exe',
+      '--finish-launcher', PackageDirectory(''), SW_HIDE, ewNoWait, ResultCode);
   if StageFailed then
     SuppressibleMsgBox(CustomMessage('StageFailed'), mbError, MB_OK, IDOK);
 end;

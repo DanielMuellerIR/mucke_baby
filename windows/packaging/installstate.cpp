@@ -94,7 +94,8 @@ bool stage(InstallState &state, std::string_view directory) {
 }
 
 std::string beginTrial(InstallState &state) {
-    // Ein vorheriger Starter ohne bestätigten Appstart darf den Versuch nicht wiederholen.
+    // Nach einem abgebrochenen Erststart existiert noch kein Rückfallziel.
+    if (state.active.empty() && state.pending.empty()) return state.trial;
     state.trial = std::exchange(state.pending, {});
     return state.trial;
 }
@@ -102,6 +103,7 @@ std::string beginTrial(InstallState &state) {
 bool finishTrial(InstallState &state, std::string_view version, bool ready) {
     if (version.empty() || state.trial != version) return false;
     if (ready) state.active = state.trial;
+    else if (state.active.empty() && state.pending.empty()) state.pending = state.trial;
     state.trial.clear();
     return true;
 }

@@ -6,6 +6,7 @@
 #include <shellapi.h>
 
 #include "installstate.h"
+#include "launcherwait.h"
 #include "processargs.h"
 
 #include <filesystem>
@@ -102,6 +103,59 @@ bool stageVersion(const fs::path &root, const std::string &version) {
     return state && stage(*state, version) && writeState(root, *state);
 }
 
+// Das Setup startet diese Kopie aus dem frisch angelegten Versionsordner.
+// Kein Warten unter der Zustandssperre: Der laufende Starter braucht sie
+// selbst noch, um einen Teststart abzuschließen.
+bool finishLauncher(const fs::path &package) {
+    const auto versions = package.parent_path();
+    if (versions.filename() != L"versions") return false;
+    const auto root = versions.parent_path();
+    const auto folder = package.filename().wstring();
+    if (folder.find_first_not_of(L"0123456789.-retry") != folder.npos) return false;
+    std::string version;
+    for (const auto character : folder) version.push_back(static_cast<char>(character));
+    if (directoryVersion(version).empty()) return false;
+    const auto installed = root / L"MuckeBabyLauncher.exe";
+    // Die erste Setup-Kopie kann kurzfristig noch von einem Scanner belegt sein.
+    const auto candidate = package / (L"MuckeBabyLauncher-" + std::to_wstring(GetCurrentProcessId()) + L".new");
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        waitForLauncher(root, false);
+        if (attempt) Sleep(100);
+        const Handle lock(lockState(root));
+        if (!lock) return false;
+        const auto state = readState(root);
+        if (!state) return false;
+        const auto &latest = !state->pending.empty() ? state->pending
+            : !state->trial.empty() ? state->trial : state->active;
+        if (latest != version || !haveExecutable(root, version)) return false;
+        if (!CopyFileW((package / L"MuckeLauncherUpdate.exe").c_str(), candidate.c_str(), TRUE)) return false;
+        if (MoveFileExW(candidate.c_str(), installed.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        if (!DeleteFileW(candidate.c_str())) return false;
+    }
+    return false;
+}
+
+// DLLs und Plugins weiterhin aus dem Paket laden. Vom Benutzer übergebene
+// Pfade beziehen sich dagegen auf das ursprüngliche Arbeitsverzeichnis.
+bool resolvePaths(std::vector<std::wstring> &arguments) {
+    for (size_t i = 0; i < arguments.size(); ++i) {
+        auto &arg = arguments[i];
+        const auto separator = arg.find(L'=');
+        const auto option = arg.substr(0, separator);
+        if (option != L"--data-dir" && option != L"--recordings-dir" && option != L"--cache-dir"
+            && option != L"--state-file" && option != L"--event-log" && option != L"--screenshots") continue;
+        if (separator == arg.npos && ++i == arguments.size()) return false;
+        const auto value = separator == arg.npos ? arguments[i] : arg.substr(separator + 1);
+        std::wstring path(32768, L'\0');
+        const auto length = GetFullPathNameW(value.c_str(), static_cast<DWORD>(path.size()), path.data(), nullptr);
+        if (!length || length >= path.size()) return false;
+        path.resize(length);
+        arguments[i] = separator == arg.npos ? path : option + L"=" + path;
+    }
+    return true;
+}
+
 bool controlOnly(const std::vector<std::wstring> &arguments) {
     if (arguments.empty()) return false;
     if (arguments.front().empty() || arguments.front().front() != L'-') return true;
@@ -134,7 +188,8 @@ HANDLE start(const fs::path &program, const std::vector<std::wstring> &arguments
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(STARTUPINFOW);
     std::vector<unsigned char> attributeBuffer;
-    if (lease) {
+    const bool redirect = !lease || controlOnly(arguments);
+    {
         SIZE_T size = 0;
         InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
         if (!size) return nullptr;
@@ -143,11 +198,11 @@ HANDLE start(const fs::path &program, const std::vector<std::wstring> &arguments
         if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size)) return nullptr;
         startup.StartupInfo.cb = sizeof(startup);
     }
-    const bool redirect = lease && controlOnly(arguments);
     const Handle input(redirect ? childStream(STD_INPUT_HANDLE) : nullptr);
     const Handle output(redirect ? childStream(STD_OUTPUT_HANDLE) : nullptr);
     const Handle error(redirect ? childStream(STD_ERROR_HANDLE) : nullptr);
-    std::vector<HANDLE> inherited{lease};
+    std::vector<HANDLE> inherited;
+    if (lease) inherited.push_back(lease);
     if (ready) inherited.push_back(ready);
     if (redirect) {
         startup.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
@@ -156,9 +211,8 @@ HANDLE start(const fs::path &program, const std::vector<std::wstring> &arguments
         startup.StartupInfo.hStdError = error.get();
         inherited.insert(inherited.end(), {input.get(), output.get(), error.get()});
     }
-    if (lease && !UpdateProcThreadAttribute(startup.lpAttributeList, 0,
-                                            PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.data(),
-                                            inherited.size() * sizeof(HANDLE), nullptr, nullptr)) {
+    if (!UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                   inherited.data(), inherited.size() * sizeof(HANDLE), nullptr, nullptr)) {
         DeleteProcThreadAttributeList(startup.lpAttributeList);
         return nullptr;
     }
@@ -168,12 +222,12 @@ HANDLE start(const fs::path &program, const std::vector<std::wstring> &arguments
     PROCESS_INFORMATION process{};
     const auto leaseSet = SetEnvironmentVariableW(leaseVariable, lease ? L"1" : nullptr);
     const auto started = (!ready || environmentSet) && (!lease || leaseSet)
-        && CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, lease != nullptr,
-                          lease ? EXTENDED_STARTUPINFO_PRESENT : 0, nullptr, program.parent_path().c_str(),
+        && CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE,
+                          EXTENDED_STARTUPINFO_PRESENT, nullptr, program.parent_path().c_str(),
                           &startup.StartupInfo, &process);
     SetEnvironmentVariableW(readyVariable, nullptr);
     SetEnvironmentVariableW(leaseVariable, nullptr);
-    if (lease) DeleteProcThreadAttributeList(startup.lpAttributeList);
+    DeleteProcThreadAttributeList(startup.lpAttributeList);
     if (!started) return nullptr;
     CloseHandle(process.hThread);
     return process.hProcess;
@@ -197,33 +251,63 @@ int launch(const fs::path &root, const std::vector<std::wstring> &arguments) {
     const auto leaseError = lease ? ERROR_SUCCESS : GetLastError();
     std::string active;
     std::string trial;
-    {
-        const Handle lock(lockState(root));
-        if (!lock) return launchError(L"Unable to lock the Mucke, Baby! installation.");
-        auto state = readState(root);
-        if (!state) return launchError(L"Unable to read the Mucke, Baby! installation.");
-        active = state->active;
+    bool relay = false;
+    std::string checkedCandidate;
+    for (;;) {
+        {
+            const Handle lock(lockState(root));
+            if (!lock) return launchError(L"Unable to lock the Mucke, Baby! installation.");
+            auto state = readState(root);
+            if (!state) return launchError(L"Unable to read the Mucke, Baby! installation.");
+            active = state->active;
 
-        if (!lease) {
-            if (leaseError != ERROR_SHARING_VIOLATION)
-                return launchError(L"Unable to start Mucke, Baby! from this location.");
-            const auto running = state->trial.empty() ? state->active : state->trial;
-            if (haveExecutable(root, running)) {
-                const Handle relay(start(executable(root, running), {L"--mucke-raise-existing"}));
-                return relay ? 0 : 1;
+            if (!lease) {
+                if (leaseError != ERROR_SHARING_VIOLATION)
+                    return launchError(L"Unable to start Mucke, Baby! from this location.");
+                relay = true;
+                if (!state->trial.empty()) active = state->trial;
+                else if (active.empty()) active = state->pending;
+                break;
             }
-            return 0;
-        }
-
-        // Eine kurze Abfrage ist kein Teststart. Auch beim ersten Setup
-        // darf sie den vorbereiteten Stand weder bestätigen noch verwerfen.
-        if (controlOnly(arguments)) {
-            if (active.empty()) active = state->pending;
-        } else if (!state->pending.empty() || !state->trial.empty()) {
+            if (controlOnly(arguments)) {
+                // Abfragen dürfen keinen Teststart verbrauchen.
+                if (active.empty()) active = state->trial.empty() ? state->pending : state->trial;
+                break;
+            }
+            if (state->pending.empty() && state->trial.empty()) break;
+            // beginTrial wirkt bis zum Schreiben nur auf die lokale Kopie.
             trial = beginTrial(*state);
-            // Bei einem Schreibfehler bleibt die vorhandene App startbar.
-            if (!writeState(root, *state)) trial.clear();
+            if (arguments.empty() || trial.empty() || trial == checkedCandidate) {
+                if (!writeState(root, *state)) trial.clear();
+                break;
+            }
+            checkedCandidate = trial;
         }
+        // Qt prüft die Argumente vor der Zustandsänderung. Währenddessen
+        // darf Setup eine neuere Version vorbereiten. Diese wird erneut geprüft.
+        if (haveExecutable(root, checkedCandidate)) {
+            auto check = arguments;
+            check.insert(check.begin(), L"--mucke-validate-start");
+            const Handle validator(start(executable(root, checkedCandidate), check));
+            // Ein defektes Paket muss den Rückfall weiterhin erlauben.
+            if (validator) {
+                if (WaitForSingleObject(validator.get(), startupDeadline) != WAIT_OBJECT_0) return 1;
+                if (waitForExit(validator.get()) == 2) return 2;
+            }
+        }
+    }
+
+    if (relay) {
+        if (!haveExecutable(root, active)) return 1;
+        auto forwarded = arguments;
+        if (forwarded.empty()) forwarded.emplace_back(L"--mucke-raise-existing");
+        else if (arguments.front().rfind(L"-", 0) == 0) {
+            for (const auto &arg : arguments)
+                if (arg == L"--screenshots" || arg.rfind(L"--screenshots=", 0) == 0) return 1;
+            forwarded.insert(forwarded.begin(), L"--mucke-ipc-only");
+        }
+        const Handle process(start(executable(root, active), forwarded));
+        return process ? waitForExit(process.get()) : 1;
     }
 
     if (!trial.empty()) {
@@ -236,6 +320,9 @@ int launch(const fs::path &root, const std::vector<std::wstring> &arguments) {
         // Auch eine langsame Instanz kann bereits aufzeichnen. Bei einem
         // Timeout nie abschießen oder eine zweite Version parallel starten.
         const bool stillRunning = !confirmed && process && WaitForSingleObject(process.get(), 0) == WAIT_TIMEOUT;
+        // Während eines langsamen Starts bleibt der tatsächlich laufende
+        // Kandidat für Steuerbefehle sichtbar.
+        const int lateExit = stillRunning ? waitForExit(process.get()) : 1;
         {
             const Handle lock(lockState(root));
             if (lock) {
@@ -243,7 +330,8 @@ int launch(const fs::path &root, const std::vector<std::wstring> &arguments) {
                 if (state && finishTrial(*state, trial, confirmed)) writeState(root, *state);
             }
         }
-        if (confirmed || stillRunning) return waitForExit(process.get());
+        if (stillRunning) return lateExit;
+        if (confirmed || active.empty()) return process ? waitForExit(process.get()) : 1;
     }
 
     if (!haveExecutable(root, active))
@@ -261,8 +349,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int count = 0;
     auto **raw = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!raw) return 1;
-    const std::vector<std::wstring> arguments(raw + 1, raw + count);
+    std::vector<std::wstring> arguments(raw + 1, raw + count);
     LocalFree(raw);
+    if (arguments.size() == 1 && arguments.front() == L"--finish-launcher")
+        return finishLauncher(root) ? 0 : 1;
     if (!arguments.empty() && (arguments.front() == L"--stage" || arguments.front() == L"--can-stage")) {
         if ((arguments.size() != 2 && arguments.size() != 3)
             || arguments[1].find_first_not_of(L"0123456789.-retry") != std::wstring::npos) return 1;
@@ -277,5 +367,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         return stageVersion(target, directory) ? 0 : 1;
     }
+    if (!resolvePaths(arguments)) return 2;
     return launch(root, arguments);
 }

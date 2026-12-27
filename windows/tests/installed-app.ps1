@@ -33,6 +33,10 @@ try {
         [IO.File]::ReadAllLines("$install\mucke-install.state")[2] -ne $pending) {
         throw 'Versionsausgabe fehlt oder Versionsabfrage hat den Erststart verbraucht.'
     }
+    $invalid = Start-Process -FilePath $starter -ArgumentList '--volume 101' -Wait -PassThru
+    if ($invalid.ExitCode -ne 2 -or [IO.File]::ReadAllLines("$install\mucke-install.state")[2] -ne $pending) {
+        throw 'Ungültige Lautstärke hat den Erststart verbraucht.'
+    }
     # Direkter Start über einen möglichen Taskleisten-Pin. Auch ohne Fenster
     # muss die App über den Starter laufen und die Deinstallation sperren.
     $direct = "$install\versions\$pending\MuckeBaby.exe"
@@ -44,8 +48,25 @@ try {
         if ($timer.Elapsed.TotalSeconds -gt 12) { throw 'Keine Bestätigung des Starts ohne Fenster.' }
     } until ([IO.File]::ReadAllLines("$install\mucke-install.state")[1] -eq $pending -and (Test-Path "$work\state.json"))
     $hiddenApp = Get-Process -Id (Get-Content "$work\state.json" -Raw | ConvertFrom-Json).pid
+    foreach ($command in '--status', '--pause', '--stop') {
+        $relay = Start-Process -FilePath $starter -WorkingDirectory $work -ArgumentList "--data-dir data $command" `
+            -RedirectStandardOutput "$work\reply.json" -PassThru -Wait
+        if ($relay.ExitCode -or ($command -eq '--status' -and
+            (Get-Content "$work\reply.json" -Raw | ConvertFrom-Json).pid -ne $hiddenApp.Id)) {
+            throw "Steuerung des installierten Profils fehlgeschlagen: $command"
+        }
+    }
+    $missing = Start-Process -FilePath $starter -WorkingDirectory $work -ArgumentList '--data-dir other --status' -PassThru -Wait
+    if (!$missing.ExitCode -or (Test-Path "$work\other")) { throw 'Fremdes Profil wurde geöffnet.' }
+    $info = Start-Process -FilePath $starter -WorkingDirectory $work -ArgumentList '--data-dir other --version' `
+        -RedirectStandardOutput "$work\version.txt" -PassThru -Wait
+    if ($info.ExitCode -or (Get-Content "$work\version.txt") -ne "MuckeBaby $pending" -or (Test-Path "$work\other")) {
+        throw 'Versionsabfrage bei laufender App fehlgeschlagen.'
+    }
     $blocked = Start-Process -FilePath $uninstall -ArgumentList $flags -Wait -PassThru
     if (!$blocked.ExitCode -or !$hiddenApp.WaitForExit(20000)) { throw 'Installationssperre oder Beenden fehlgeschlagen.' }
+    $shots = Start-Process -FilePath $direct -WorkingDirectory $work -ArgumentList '--screenshots state.json' -PassThru -Wait
+    if (!$shots.ExitCode) { throw 'Screenshot-Aufruf meldet Erfolg trotz blockiertem Ziel.' }
     Remove-Item -LiteralPath "$work\state.json"
     $launcher = Start-Process -FilePath $starter -ArgumentList $argsText -PassThru
     $timer = [Diagnostics.Stopwatch]::StartNew()

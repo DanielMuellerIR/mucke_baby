@@ -27,17 +27,27 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     auto **args = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!args) return 1;
     const bool raise = count == 2 && std::wstring_view(args[1]) == L"--mucke-raise-existing";
+    const bool validate = count > 1 && std::wstring_view(args[1]) == L"--mucke-validate-start";
     const bool version = count == 2 && std::wstring_view(args[1]) == L"--version";
     LocalFree(args);
     if (version) return 0;
+    if (validate) return PROBE_VERSION == 3 ? 3 : 0;
     if (raise) {
         std::ofstream(root / (label + L"-raised")).put('*');
         return 0;
     }
+    if (std::filesystem::exists(root / L"slow-first-start")) {
+        Sleep(46500);
+        return 42;
+    }
     std::ofstream(marker, std::ios::app).put('*');
     if (PROBE_VERSION == 3) return 3;
     Mucke::signalWindowsUpdateReady();
-    if (PROBE_VERSION == 1) {
+    if (PROBE_VERSION == 2 && std::filesystem::exists(root / L"hold-second")) {
+        std::ofstream(root / L"second-ready").put('*');
+        for (int i = 0; i < 600 && std::filesystem::exists(root / L"hold-second"); ++i)
+            Sleep(100);
+    } else if (PROBE_VERSION == 1) {
         const auto locked = CreateFileW(L"locked.dll", GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (locked == INVALID_HANDLE_VALUE) return 1;
         std::ofstream recording(root / L"recording.sample", std::ios::binary | std::ios::app);

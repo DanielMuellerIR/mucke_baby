@@ -19,11 +19,22 @@ if (!(Test-Path -LiteralPath (Join-Path $runtime 'MuckeBaby.exe') -PathType Leaf
 }
 $output = [System.IO.Path]::GetFullPath($OutputDir)
 $setup = Join-Path $output "MuckeBaby-$version-windows-x64.exe"
-if ($CertificateThumbprint -and (Test-Path -LiteralPath $setup)) { throw "Setup existiert bereits: $setup" }
-& $Iscc "/DBuildVersion=$version" "/DRuntimeDir=$runtime" "/DLauncherExe=$launcher" `
-    "/DOutputDir=$output" (Join-Path $PSScriptRoot 'MuckeBaby.iss')
-if ($LASTEXITCODE -ne 0) { throw "ISCC ist mit Exitcode $LASTEXITCODE fehlgeschlagen." }
-if ($CertificateThumbprint) {
-    & "$PSScriptRoot\sign.ps1" -Thumbprint $CertificateThumbprint -Files $setup
-    (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+if (Test-Path -LiteralPath $setup) { throw "Setup existiert bereits: $setup" }
+$staging = Join-Path $output ('.setup-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $staging | Out-Null
+try {
+    $candidate = Join-Path $staging ([IO.Path]::GetFileName($setup))
+    & $Iscc "/DBuildVersion=$version" "/DRuntimeDir=$runtime" "/DLauncherExe=$launcher" `
+        "/DOutputDir=$staging" (Join-Path $PSScriptRoot 'MuckeBaby.iss')
+    if ($LASTEXITCODE -ne 0) { throw "ISCC ist mit Exitcode $LASTEXITCODE fehlgeschlagen." }
+    if ($CertificateThumbprint) {
+        & "$PSScriptRoot\sign.ps1" -Thumbprint $CertificateThumbprint -Files $candidate
+        $digest = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
+    }
+    # Erst das geprüfte Ergebnis erhält den endgültigen Namen. Ein paralleler
+    # Build darf dabei keine bereits veröffentlichte Datei überschreiben.
+    [IO.File]::Move($candidate, $setup)
+    if ($CertificateThumbprint) { $digest }
+} finally {
+    Remove-Item -LiteralPath $staging -Recurse -Force
 }

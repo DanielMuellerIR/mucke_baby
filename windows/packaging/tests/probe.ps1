@@ -56,7 +56,9 @@ function Build-Probe([int]$Number) {
 }
 
 function Install-Probe([string]$Installer, [int]$ExpectedCode = 0) {
-    $result = Start-Process -FilePath $Installer -ArgumentList ($flags + ('/DIR="' + $install + '"')) -PassThru -Wait
+    # Nur Setup abwarten. Der Starterhelfer muss bis nach dem App-Ende laufen.
+    $result = Start-Process -FilePath $Installer -ArgumentList ($flags + ('/DIR="' + $install + '"')) -PassThru
+    Require ($result.WaitForExit(60000)) 'Setup-Zeitlimit überschritten.'
     Require ($result.ExitCode -eq $ExpectedCode) "Installation exit $($result.ExitCode), expected $ExpectedCode."
 }
 
@@ -68,7 +70,29 @@ try {
     $installerA = Build-Probe 1
     $installerB = Build-Probe 2
     $installerC = Build-Probe 3
+    # Ein absichtlich ungültiger Fingerabdruck scheitert vor jeder Signatur.
+    # Unter dem endgültigen Namen darf dabei kein Setup zurückbleiben.
+    $output = Join-Path $root 'publication'
+    $parameters = @{
+        RuntimeDir = Join-Path $root 'runtime-1'
+        LauncherExe = $launcher
+        OutputDir = $output
+        Iscc = $isccExe
+    }
+    $builder = Join-Path $PSScriptRoot '../build-installer.ps1'
+    $failed = $false
+    try { & $builder @parameters -CertificateThumbprint 'invalid' | Out-Null }
+    catch [System.Management.Automation.ParameterBindingException] { $failed = $true }
+    Require ($failed -and !(Get-ChildItem -LiteralPath $output -Force)) 'Ungeprüftes Setup blieb nach Signierfehler zurück.'
+    & $builder @parameters | Out-Null
+    Require (@(Get-ChildItem -LiteralPath $output -Filter '*.exe').Count -eq 1) 'Erneuter Setup-Build fehlgeschlagen.'
     Install-Probe $installerA
+    $slow = Join-Path $data 'slow-first-start'
+    New-Item -ItemType File -Path $slow | Out-Null
+    $first = Start-Process -FilePath $installedLauncher -PassThru
+    Require ($first.WaitForExit(60000) -and $first.ExitCode -eq 42) 'Langsamer Erststart wurde unterbrochen.'
+    Require ((Installed-State)[2] -eq '1.0.1' -and !(Installed-State)[1]) 'Erststart ohne Bestätigung verlor A.'
+    Remove-Item -LiteralPath $slow
     # Ein unterscheidbarer, weiterhin ausführbarer voriger Starter.
     $stream = [IO.File]::Open($installedLauncher, 'Append')
     try { $stream.WriteByte(0) } finally { $stream.Dispose() }
@@ -98,10 +122,11 @@ try {
     $blocked = Start-Process -FilePath $uninstaller -ArgumentList $flags -Wait -PassThru
     Require ($blocked.ExitCode -ne 0) 'Deinstallation wurde während A nicht blockiert.'
 
+    Require ((Get-FileHash $installedLauncher).Hash -eq $originalLauncher) 'Laufender Starter wurde ersetzt.'
     New-Item -ItemType File -Path (Join-Path $data 'stop-recording') | Out-Null
     Require ($a.WaitForExit(15000)) 'A beendet sich nicht.'
     $original = (Get-FileHash -LiteralPath $recording).Hash
-    Require ((Get-FileHash $installedLauncher).Hash -eq $originalLauncher) 'Laufender Starter wurde ersetzt.'
+    Wait-Until { (Get-FileHash $installedLauncher).Hash -eq (Get-FileHash $launcher).Hash } 'Starter B blieb veraltet.'
     $query = Start-Process -FilePath $installedLauncher -ArgumentList '--version' -Wait -PassThru
     Require ($query.ExitCode -eq 0 -and (Installed-State)[2] -eq '1.0.2-retry-1') 'Versionsabfrage verwarf B.'
     $b = Start-Process -FilePath $installedLauncher -Wait -PassThru
@@ -113,14 +138,25 @@ try {
     New-Item -ItemType Directory -Path $partial | Out-Null
     $unknown = Join-Path $partial 'MuckeBaby.exe'
     Set-Content -LiteralPath $unknown -Value 'unowned fixture'
-    Install-Probe $installerC
-    Require ((Get-FileHash $installedLauncher).Hash -eq (Get-FileHash $launcher).Hash) 'Freier Starter blieb veraltet.'
+    $stream = [IO.File]::Open($installedLauncher, 'Append')
+    try { $stream.WriteByte(1) } finally { $stream.Dispose() }
+    $hold = Join-Path $data 'hold-second'
+    New-Item -ItemType File -Path $hold | Out-Null
+    $liveB = Start-Process -FilePath $installedLauncher -PassThru
+    try {
+        Wait-Until { Test-Path -LiteralPath (Join-Path $data 'second-ready') } 'B ist nicht bereit.'
+        Install-Probe $installerC
+    } finally {
+        Remove-Item -LiteralPath $hold
+        Require ($liveB.WaitForExit(15000)) 'B beendet sich nicht.'
+    }
+    Wait-Until { (Get-FileHash $installedLauncher).Hash -eq (Get-FileHash $launcher).Hash } 'Starter C blieb veraltet.'
     Require ((Installed-State)[2] -eq '1.0.3-retry-1') 'Der abgebrochene Versuch blockierte C.'
     Require ((Get-Content -LiteralPath $unknown) -eq 'unowned fixture') 'Fremder Paketpfad wurde überschrieben.'
-    $fallback = Start-Process -FilePath $installedLauncher -Wait -PassThru
+    $fallback = Start-Process -FilePath $installedLauncher -ArgumentList '--no-autoplay' -Wait -PassThru
     Require ($fallback.ExitCode -eq 0 -and (Installed-State)[1] -eq '1.0.2-retry-1') 'Rückfall auf B ist fehlgeschlagen.'
     Require ((Get-Item -LiteralPath (Join-Path $data '3-started')).Length -eq 1) 'C wurde nicht einmalig versucht.'
-    Require ((Get-Item -LiteralPath (Join-Path $data '2-started')).Length -eq 2) 'B wurde nach C nicht neu gestartet.'
+    Require ((Get-Item -LiteralPath (Join-Path $data '2-started')).Length -eq 3) 'B wurde nach C nicht neu gestartet.'
     Require ((Get-FileHash -LiteralPath $recording).Hash -eq $original) 'Update oder Rückfall hat die Aufnahme verändert.'
 
     $foreign = Join-Path $install 'foreign.txt'

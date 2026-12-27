@@ -25,6 +25,12 @@ int main() {
     REQUIRE(stage(state, "1.10.23"));
     state = reopen(state);
     REQUIRE(beginTrial(state) == "1.10.23");
+    state = reopen(state);
+    REQUIRE(beginTrial(state) == "1.10.23"); // Abbruch ohne bestätigte Vorversion
+    REQUIRE(finishTrial(state, "1.10.23", false));
+    state = reopen(state);
+    REQUIRE(state.active.empty() && state.pending == "1.10.23");
+    REQUIRE(beginTrial(state) == "1.10.23");
     REQUIRE(finishTrial(state, "1.10.23", true));
     state = reopen(state);
     REQUIRE(state.active == "1.10.23");

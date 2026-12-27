@@ -30,21 +30,24 @@ Vorhandene Ordner bleiben bei der Installation unangetastet. Der Starter
 öffnet den im Zustand registrierten Ordner. Ein vorbereiteter, laufender
 oder älterer Stand kann nicht erneut installiert werden. Das Setup ersetzt
 den Starter atomar, wenn er frei ist. Bei laufender App schreibt der bisherige
-Starter den Installationszustand selbst. Erkennt er einen neuen Ordnernamen
-nicht, bleibt die bisherige Version unverändert. Neue Starter müssen den
-bisherigen Installationszustand weiterhin lesen können.
+Starter den Installationszustand. Ein Helfer aus dem neuen Paket wartet auf
+das Ende des Starters und ersetzt ihn nur, wenn sein Paket noch aktuell ist.
+Neue Starter müssen den bisherigen Installationszustand weiterhin lesen können.
 
 Das Setup schaltet B erst nach vollständiger Installation für den nächsten
 Start frei. Dann hält der Starter eine unter Windows vererbte Dateisperre,
-bis die App beendet ist. Ein weiterer Aufruf aktiviert über die laufende App
-das Hauptfenster. Eine neue Version wird aktiv, sobald sie den normalen
+bis die App beendet ist. Ein weiterer Aufruf ohne Befehl aktiviert das
+Hauptfenster des angegebenen Profils. Steuerbefehle liefern die Antwort
+und den Exitcode der laufenden App zurück. Eine neue Version wird aktiv, sobald sie den normalen
 Appstart bestätigt. Wird ein Startversuch unterbrochen oder bleibt dessen
 Bestätigung aus, bleibt die letzte bestätigte Version verfügbar. Für die
 Rückmeldung sind 45 Sekunden vorgesehen. Eine weiterhin laufende App wird
 auch nach Ablauf der Frist weder beendet noch durch eine zweite Version
 ergänzt. Dann greift der Rückfall beim nächsten regulären Start. Direktstarts
 der installierten App, etwa von der Taskleiste, verwenden ebenfalls den Starter.
-Eine Versionsabfrage verbraucht keinen Teststart.
+Fehlt beim ersten Start noch eine bestätigte Version, bleibt das einzige
+Paket für einen erneuten Versuch verfügbar. Eine Versionsabfrage oder
+ungültige Startparameter verbrauchen keinen Teststart.
 Gemeinsame Nutzerdaten werden nicht zurückgesetzt. Vor einem Release mit
 neuem Datenformat muss dessen Verträglichkeit mit der Vorversion geprüft
 werden.
@@ -167,8 +170,8 @@ Schlüssel abgesicherte Übergangsversion vorbereiten.
 
 Der Dialog bietet die Installation zum nächsten regulären Appstart an.
 Beim Beenden der App darf ein gestartetes Setup fertig arbeiten. Ein späterer
-Updatecheck entfernt den zurückgelassenen Download, sobald der Setup-Prozess
-beendet ist. **Jetzt neu starten** prüft laufende Aufnahmen, Exporte,
+Updatecheck entfernt abgebrochene Downloads und zurückgelassene Pakete,
+sobald der zugehörige App- oder Setup-Prozess beendet ist. **Jetzt neu starten** prüft laufende Aufnahmen, Exporte,
 Vorschauen, zeitversetzte Wiedergabe und offene modale Dialoge. Der Helfer
 wartet auf das Ende von App und Starter und öffnet dasselbe Datenprofil.
 
@@ -188,7 +191,9 @@ pwsh -NoProfile -File windows/packaging/tests/probe.ps1 `
 Die Probe verwendet eine eigene Produktkennung und temporäre Daten.
 Sie prüft die Installation von A, einen fehlgeschlagenen und erfolgreichen
 Versuch mit B während einer simulierten Aufnahme mit gesperrter DLL,
-Zweitstart, Wechsel nach B, Rückfall nach fehlerhaftem C und Deinstallation.
+Zweitstart, Startertausch bei zwei laufenden Versionen, Rückfall nach
+fehlerhaftem C und Deinstallation. Ein absichtlich fehlgeschlagener
+Signierversuch prüft, dass ein erneuter Build möglich bleibt.
 Sie prüft auch den Schutz aktiver und vorbereiteter Versionen, Downgrades
 und fremde Dateien in einem unvollständigen Versionsordner. Für die Abnahme zusätzlich
 den Dialog mit einem separat signierten HTTPS-Testfeed, einem echten
