@@ -8,9 +8,11 @@
 #include "installstate.h"
 #include "launcherwait.h"
 #include "processargs.h"
+#include "retireversions.h"
 
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -323,13 +325,16 @@ int launch(const fs::path &root, const std::vector<std::wstring> &arguments) {
         // Während eines langsamen Starts bleibt der tatsächlich laufende
         // Kandidat für Steuerbefehle sichtbar.
         const int lateExit = stillRunning ? waitForExit(process.get()) : 1;
+        std::optional<InstallState> committed;
         {
             const Handle lock(lockState(root));
             if (lock) {
                 auto state = readState(root);
-                if (state && finishTrial(*state, trial, confirmed)) writeState(root, *state);
+                if (state && finishTrial(*state, trial, confirmed) && writeState(root, *state) && confirmed)
+                    committed = std::move(state);
             }
         }
+        if (committed) retireVersions(root, *committed);
         if (stillRunning) return lateExit;
         if (confirmed || active.empty()) return process ? waitForExit(process.get()) : 1;
     }
@@ -338,7 +343,18 @@ int launch(const fs::path &root, const std::vector<std::wstring> &arguments) {
         return launchError(L"No working installation found. Please reinstall Mucke, Baby!");
     const Handle process(start(executable(root, active), arguments, lease.get()));
     if (!process) return launchError(L"Unable to start the installed version of Mucke, Baby!");
-    return waitForExit(process.get());
+    const auto exit = waitForExit(process.get());
+    // Nach einem späteren regulären Start erneut versuchen, falls noch Dateien
+    // der alten Version belegt waren. Abfragen und fehlgeschlagene Starts räumen nicht auf.
+    if (exit == 0 && !controlOnly(arguments)) {
+        std::optional<InstallState> state;
+        {
+            const Handle lock(lockState(root));
+            if (lock) state = readState(root);
+        }
+        if (state && state->active == active) retireVersions(root, *state);
+    }
+    return exit;
 }
 }
 

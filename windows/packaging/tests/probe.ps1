@@ -48,7 +48,11 @@ function Build-Probe([int]$Number) {
     } finally { Pop-Location }
 
     $version = "1.0.$Number"
+    $inventory = Join-Path $root "runtime-$Number.inventory"
+    $inventoryHash = & "$PSScriptRoot/../inventory.ps1" -Runtime $runtime -Launcher $launcher `
+        -Version $version -Destination $inventory
     $arguments = @("/DBuildVersion=$version", "/DRuntimeDir=$runtime", "/DLauncherExe=$launcher",
+                   "/DInventoryFile=$inventory", "/DInventoryHash=$inventoryHash",
                    "/DOutputDir=$root", "/DInstallName=$id", "/DDisplayName=$id", $iss)
     & $isccExe @arguments | Out-Host
     Require ($LASTEXITCODE -eq 0) "ISCC exit $LASTEXITCODE."
@@ -129,8 +133,50 @@ try {
     Wait-Until { (Get-FileHash $installedLauncher).Hash -eq (Get-FileHash $launcher).Hash } 'Starter B blieb veraltet.'
     $query = Start-Process -FilePath $installedLauncher -ArgumentList '--version' -Wait -PassThru
     Require ($query.ExitCode -eq 0 -and (Installed-State)[2] -eq '1.0.2-retry-1') 'Versionsabfrage verwarf B.'
-    $b = Start-Process -FilePath $installedLauncher -Wait -PassThru
-    Require ($b.ExitCode -eq 0 -and (Installed-State)[1] -eq '1.0.2-retry-1') 'B wurde nicht aktiviert.'
+    $oldA = Join-Path $install 'versions\1.0.1'
+    $receipt = Get-ChildItem (Join-Path $install 'versions') -Filter '1.0.1-*.inventory'
+    Require (@($receipt).Count -eq 1) 'Setup A hat kein eindeutiges Inventar hinterlegt.'
+    $legacy = Join-Path $install 'versions\1.0.0'
+    Copy-Item -LiteralPath $oldA -Destination $legacy -Recurse
+    $protected = @()
+    foreach ($number in 2..6) {
+        $copy = "$oldA-retry-$number"
+        Copy-Item -LiteralPath $oldA -Destination $copy -Recurse
+        $copyReceipt = Join-Path $receipt.DirectoryName $receipt.Name.Replace('1.0.1-', "1.0.1-retry-$number-")
+        Copy-Item -LiteralPath $receipt.FullName -Destination $copyReceipt
+        $protected += $copy
+        switch ($number) {
+            2 { Set-Content -LiteralPath (Join-Path $copy 'foreign.txt') -Value 'fremd' }
+            3 { Set-Content -LiteralPath (Join-Path $copy 'locked.dll') -Value 'verändert' }
+            4 {
+                Remove-Item -LiteralPath (Join-Path $copy 'locked.dll')
+                New-Item -ItemType HardLink -Path (Join-Path $copy 'locked.dll') `
+                    -Target (Join-Path $legacy 'locked.dll') | Out-Null
+            }
+            5 {
+                Remove-Item -LiteralPath $copy -Recurse
+                New-Item -ItemType Junction -Path $copy -Target $legacy | Out-Null
+            }
+            6 { Add-Content -LiteralPath $copyReceipt -Value 'verändert' }
+        }
+    }
+    $mapped = "$oldA-retry-7"
+    Copy-Item -LiteralPath $oldA -Destination $mapped -Recurse
+    Copy-Item -LiteralPath $receipt.FullName -Destination (Join-Path $receipt.DirectoryName $receipt.Name.Replace('1.0.1-', '1.0.1-retry-7-'))
+    $image = Start-Process -FilePath (Join-Path $mapped 'MuckeBaby.exe') -ArgumentList '--hold-mapped-image' -PassThru
+    try {
+        Wait-Until { Test-Path -LiteralPath (Join-Path $data 'mapped-image-ready') } 'Prüfprogramm hält kein ausführbares Abbild geöffnet.'
+        $held = [IO.File]::Open((Join-Path $oldA 'locked.dll'), 'Open', 'Read', 'None')
+        try {
+            $b = Start-Process -FilePath $installedLauncher -Wait -PassThru
+            Require ($b.ExitCode -eq 0 -and (Installed-State)[1] -eq '1.0.2-retry-1') 'B wurde nicht aktiviert.'
+            Require (Test-Path -LiteralPath (Join-Path $oldA 'MuckeBaby.exe')) 'Belegtes A wurde teilweise entfernt.'
+            Require ((Test-Path -LiteralPath (Join-Path $mapped 'locked.dll')) -and !$image.HasExited) 'Paket mit laufendem Programm wurde verändert.'
+        } finally { $held.Dispose() }
+    } finally {
+        New-Item -ItemType File -Path (Join-Path $data 'release-mapped-image') -Force | Out-Null
+        Require ($image.WaitForExit(15000)) 'Das Prüfprogramm für das offene Abbild wurde nicht beendet.'
+    }
     Install-Probe $installerA 7
     Install-Probe $installerB 7
 
@@ -150,6 +196,12 @@ try {
         Remove-Item -LiteralPath $hold
         Require ($liveB.WaitForExit(15000)) 'B beendet sich nicht.'
     }
+    Require (!(Test-Path -LiteralPath $oldA) -and !(Test-Path -LiteralPath $mapped)) 'Unverändertes und unbenutztes A blieb beim erneuten Versuch zurück.'
+    Require (!(Test-Path -LiteralPath $receipt.FullName)) 'Inventar des entfernten Pakets blieb zurück.'
+    Require (Test-Path -LiteralPath (Join-Path $legacy 'MuckeBaby.exe')) 'Altes Paket ohne Inventar wurde entfernt.'
+    foreach ($folder in $protected) {
+        Require (Test-Path -LiteralPath (Join-Path $folder 'MuckeBaby.exe')) "Geschütztes Paket wurde verändert: $folder"
+    }
     Wait-Until { (Get-FileHash $installedLauncher).Hash -eq (Get-FileHash $launcher).Hash } 'Starter C blieb veraltet.'
     Require ((Installed-State)[2] -eq '1.0.3-retry-1') 'Der abgebrochene Versuch blockierte C.'
     Require ((Get-Content -LiteralPath $unknown) -eq 'unowned fixture') 'Fremder Paketpfad wurde überschrieben.'
@@ -168,7 +220,7 @@ try {
     $preserved = $preserved -and (Get-FileHash -LiteralPath $recording).Hash -eq $original
     Require (!(Test-Path -LiteralPath (Join-Path $install 'versions\1.0.2-retry-1'))) 'Das deinstallierte B blieb zurück.'
     Require $preserved 'Deinstallation hat fremde Dateien oder Aufnahmen verändert.'
-    Write-Output 'A/B-Paketwechsel, laufende Aufnahme, Wiederholung, Zweitstart, Rückfall und Deinstallation erfolgreich.'
+    Write-Output 'A/B-Paketwechsel, sichere Versionsbereinigung, laufende Aufnahme, Wiederholung, Zweitstart, Rückfall und Deinstallation erfolgreich.'
 } finally {
     if ($a -and !$a.HasExited) {
         New-Item -ItemType File -Path (Join-Path $data 'stop-recording') -Force | Out-Null

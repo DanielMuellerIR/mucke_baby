@@ -7,6 +7,12 @@
 #ifndef LauncherExe
 #error LauncherExe is required.
 #endif
+#ifndef InventoryFile
+#error InventoryFile is required.
+#endif
+#ifndef InventoryHash
+#error InventoryHash is required.
+#endif
 #ifndef OutputDir
 #error OutputDir is required.
 #endif
@@ -61,6 +67,7 @@ Source: "{#LauncherExe}"; DestName: "MuckeStageCheck.exe"; Flags: dontcopy noenc
 Source: "{#LauncherExe}"; DestDir: "{app}"; DestName: "MuckeBabyLauncher.exe"; Flags: onlyifdoesntexist
 Source: "{#LauncherExe}"; DestDir: "{code:PackageDirectory}"; DestName: "MuckeLauncherUpdate.exe"; Flags: ignoreversion
 Source: "{#RuntimeDir}\*"; DestDir: "{code:PackageDirectory}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#InventoryFile}"; DestDir: "{app}\versions"; DestName: "{code:InventoryName}"; Flags: onlyifdoesntexist
 
 [Icons]
 Name: "{autoprograms}\{#DisplayName}"; Filename: "{app}\MuckeBabyLauncher.exe"; WorkingDir: "{app}"
@@ -99,6 +106,11 @@ begin
     Result := ExpandConstant('{app}\versions\{#BuildVersion}')
   else
     Result := ExpandConstant('{app}\versions\') + PackageFolder;
+end;
+
+function InventoryName(Param: String): String;
+begin
+  Result := PackageFolder + '-{#InventoryHash}.inventory';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

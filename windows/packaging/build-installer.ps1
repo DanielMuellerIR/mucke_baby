@@ -24,7 +24,11 @@ $staging = Join-Path $output ('.setup-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $staging | Out-Null
 try {
     $candidate = Join-Path $staging ([IO.Path]::GetFileName($setup))
+    $inventory = Join-Path $staging 'package.inventory'
+    $inventoryHash = & "$PSScriptRoot\inventory.ps1" -Runtime $runtime -Launcher $launcher `
+        -Version $version -Destination $inventory
     & $Iscc "/DBuildVersion=$version" "/DRuntimeDir=$runtime" "/DLauncherExe=$launcher" `
+        "/DInventoryFile=$inventory" "/DInventoryHash=$inventoryHash" `
         "/DOutputDir=$staging" (Join-Path $PSScriptRoot 'MuckeBaby.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC ist mit Exitcode $LASTEXITCODE fehlgeschlagen." }
     if ($CertificateThumbprint) {

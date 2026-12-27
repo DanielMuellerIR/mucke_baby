@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   Geist für die Oberfläche und behält Serifenschrift für die Titel. Acid Rave
   und Black MIDI verwenden Geist Mono.
 
+- Nach einem bestätigten Windows-Update entfernt der Starter ältere, unveränderte
+  Programmpakete mit Installationsinventar. Belegte Dateien werden später
+  erneut geprüft.
+
 ## 1.10.27 — 2026-12-27
 
 - Seit dem letzten macOS- und Linux-Paket lassen sich gespeicherte Sender

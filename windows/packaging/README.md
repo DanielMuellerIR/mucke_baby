@@ -52,6 +52,14 @@ Gemeinsame Nutzerdaten werden nicht zurückgesetzt. Vor einem Release mit
 neuem Datenformat muss dessen Verträglichkeit mit der Vorversion geprüft
 werden.
 
+Sobald der Starter die bestätigte Version gespeichert hat, räumt er ältere
+Paketordner auf, deren Dateien das jeweilige Setup mit Prüfsummen erfasst hat.
+Er prüft die Inhalte und hält die Dateien während der Prüfung exklusiv geöffnet.
+Belegte Pakete werden bei einem späteren regulären Start erneut geprüft.
+Vorbereitete und im Teststart befindliche Versionen bleiben verfügbar. Pakete
+ohne Inventar sowie Ordner mit zusätzlichen oder geänderten Dateien oder mit
+Verknüpfungen bleiben zur manuellen Prüfung liegen.
+
 ## Windows-Release erstellen
 
 Die drei eigenen Programme und das Setup verwenden Authenticode. Für lokale
@@ -195,6 +203,9 @@ Zweitstart, Startertausch bei zwei laufenden Versionen, Rückfall nach
 fehlerhaftem C und Deinstallation. Ein absichtlich fehlgeschlagener
 Signierversuch prüft, dass ein erneuter Build möglich bleibt.
 Sie prüft auch den Schutz aktiver und vorbereiteter Versionen, Downgrades
-und fremde Dateien in einem unvollständigen Versionsordner. Für die Abnahme zusätzlich
+und fremde Dateien in einem unvollständigen Versionsordner. Bei der automatischen
+Bereinigung prüft sie einen erneuten Versuch nach einer Dateisperre sowie den
+Schutz von Altinstallationen ohne Inventar, geänderten Dateien und Inventaren,
+zusätzlichen Dateien, Hardlinks und Junctions. Für die Abnahme zusätzlich
 den Dialog mit einem separat signierten HTTPS-Testfeed, einem echten
 App-Profil mit Testsender und den finalen Setup-Build auf Windows prüfen.
