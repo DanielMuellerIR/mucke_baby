@@ -10,9 +10,9 @@ The interface is available in German and English. The iPhone sibling is [Baby, M
 
 ## Download
 
-- **Windows 11 x64:** [Download installer 1.10.26](https://github.com/DanielMuellerIR/mucke_baby/releases/download/v1.10.26/MuckeBaby-1.10.26-windows-x64.exe) for your user account. The certificate is self-signed. Windows may display a warning on first launch. [Checksums and source archives](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.26)
-- **Linux x86-64:** [Download version 1.10.19](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.19). The TAR.GZ archive includes a per-user installer; Qt, libVLC 3 and FFmpeg come from system packages. Follow the [Linux guide](docs/linux.md) to check the checksum, install dependencies and run `./install.sh`.
-- **macOS 14.2+, Apple Silicon:** [Download the signed and notarized DMG, v1.10.19](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.19). Open it and drag *Mucke, Baby!* into Applications.
+- **Windows 11 x64:** [Download installer 1.10.27](https://github.com/DanielMuellerIR/mucke_baby/releases/download/v1.10.27/MuckeBaby-1.10.27-windows-x64.exe) for your user account. The certificate is self-signed. Windows may display a warning on first launch. [Checksums and source archives](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.27)
+- **Linux x86-64:** [Download version 1.10.27](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.27). The TAR.GZ archive includes a per-user installer; Qt, libVLC 3 and FFmpeg come from system packages. Follow the [Linux guide](docs/linux.md) to check the checksum, install dependencies and run `./install.sh`.
+- **macOS 14.2+, Apple Silicon:** [Download the signed and notarized DMG, v1.10.27](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.27). Open it and drag *Mucke, Baby!* into Applications.
 
 ## Windows 11 x64
 
@@ -23,6 +23,8 @@ controls and a command-line client. [Release builds](windows/packaging/README.md
 check the signed update feed on startup and every 24 hours. You can turn off
 automatic checks or use **Help → Check for updates** at any time.
 Installation requires your approval.
+
+![Windows 11 with the Black MIDI theme and sample stations and listening history](assets/screenshots/windows-black-midi.png)
 
 ## Linux
 
@@ -38,13 +40,13 @@ Below 780 pixels in window width, the center visualizer disappears. Its analysis
 
 Black MIDI is the default on all three platforms. The app keeps your saved theme selection.
 
-The following screenshots show the macOS application. The Linux screenshot above shows its native Qt interface with the same seven themes.
+The screenshots below show all seven themes on macOS with sample data. The same themes are available on Windows and Linux.
 
-<p align="center"><img src="assets/screenshots/acid.png" width="860" alt="Acid Rave theme — neon oscilloscope"></p>
+<p align="center"><img src="assets/screenshots/retro.png" width="860" alt="Retro theme with twin analog meters"></p>
 
-| Standard | Retro | Fanzine |
+| Standard | Acid Rave | Fanzine |
 |:--:|:--:|:--:|
-| ![Standard](assets/screenshots/standard.png) | ![Retro](assets/screenshots/retro.png) | ![Fanzine](assets/screenshots/fanzine.png) |
+| ![Standard](assets/screenshots/standard.png) | ![Acid Rave](assets/screenshots/acid.png) | ![Fanzine](assets/screenshots/fanzine.png) |
 | **GuitarAmp** | **Danish** | **Black MIDI** |
 | ![GuitarAmp](assets/screenshots/guitaramp.png) | ![Danish](assets/screenshots/danish.png) | ![Black MIDI](assets/screenshots/midi.png) |
 
@@ -54,7 +56,7 @@ With version 1.10.20 or later running, search for a saved station with
 `mucke-baby find --name 'Jazz'` or `mucke-baby find --group 'Late Night'`.
 Use `mucke-baby play STATION_ID` to start it and `mucke-baby current-title`
 to request the title. On macOS, use `Contents/MacOS/mucke-baby` inside the app
-bundle. See the [command-line reference](docs/cli.md) for JSON fields and exit
+bundle. On Windows, use `mucke-baby.exe`. See the [command-line reference](docs/cli.md) for JSON fields and exit
 statuses.
 
 ## Run it on macOS (CLI / headless‑friendly)
@@ -139,13 +141,14 @@ See [`THIRD-PARTY.md`](THIRD-PARTY.md) for the full breakdown. In short:
 - **VLCKit / libVLC** — **LGPLv2.1‑or‑later**, dynamically linked and replaceable inside the bundle. Source: <https://code.videolan.org/videolan/VLCKit>.
 - **Theme textures & app icon** — generated locally with an Apache‑2.0 model.
 - **Qt 6 and libpulse** — system libraries on Linux; full notices and source links are in `THIRD-PARTY.md`.
-- **Fonts** — system fonts; the Linux Fanzine theme includes Zilla Slab under the SIL Open Font License 1.1. **Station URLs** are facts; the streams belong to their broadcasters.
+- **Fonts** — system fonts; the Fanzine theme on Linux and Windows includes Zilla Slab under the SIL Open Font License 1.1. **Station URLs** are facts; the streams belong to their broadcasters.
 
 **Project license:** [MIT](LICENSE) for this project's own source code. The bundled VLCKit/libVLC keeps its **LGPL‑2.1‑or‑later** license (dynamically linked and replaceable; obligations met by this notice + the source link above).
 
 ## Requirements
 
 - **macOS source build:** macOS 14.2+, Apple Silicon and Xcode, including the App Intents metadata tools.
+- **Windows 11 x64:** The installer includes the runtime libraries. [Building from source](docs/windows.md) requires Visual Studio 2022 with C++ and the Windows SDK, PowerShell 7.2+, CMake and Ninja.
 - **Linux:** x86-64, Qt 6.4 or newer, libVLC 3 and PulseAudio or PipeWire-Pulse. FFmpeg is needed for export. See [runtime and build dependencies](docs/linux.md).
 
 

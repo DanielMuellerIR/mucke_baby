@@ -10,9 +10,9 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar. Der iPhone-Ableger hei�
 
 ## Download
 
-- **Windows 11 x64:** [Setup 1.10.26](https://github.com/DanielMuellerIR/mucke_baby/releases/download/v1.10.26/MuckeBaby-1.10.26-windows-x64.exe) für das aktuelle Konto. Das Zertifikat ist selbstsigniert. Windows kann beim ersten Start warnen. [Prüfsummen und Quellarchive](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.26)
-- **Linux x86-64:** [Version 1.10.19 herunterladen](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.19). Das TAR.GZ-Archiv enthält einen Installer für das eigene Benutzerkonto; Qt, libVLC 3 und FFmpeg kommen aus den Systempaketen. Die [Linux-Anleitung](docs/linux.md) beschreibt Prüfsumme, Abhängigkeiten und Installation mit `./install.sh`.
-- **macOS 14.2+, Apple Silicon:** [Signiertes und notarisiertes DMG, v1.10.19](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.19). Öffnen und *Mucke, Baby!* in den Programme-Ordner ziehen.
+- **Windows 11 x64:** [Setup 1.10.27](https://github.com/DanielMuellerIR/mucke_baby/releases/download/v1.10.27/MuckeBaby-1.10.27-windows-x64.exe) für das aktuelle Konto. Das Zertifikat ist selbstsigniert. Windows kann beim ersten Start warnen. [Prüfsummen und Quellarchive](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.27)
+- **Linux x86-64:** [Version 1.10.27 herunterladen](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.27). Das TAR.GZ-Archiv enthält einen Installer für das eigene Benutzerkonto; Qt, libVLC 3 und FFmpeg kommen aus den Systempaketen. Die [Linux-Anleitung](docs/linux.md) beschreibt Prüfsumme, Abhängigkeiten und Installation mit `./install.sh`.
+- **macOS 14.2+, Apple Silicon:** [Signiertes und notarisiertes DMG, v1.10.27](https://github.com/DanielMuellerIR/mucke_baby/releases/tag/v1.10.27). Öffnen und *Mucke, Baby!* in den Programme-Ordner ziehen.
 
 ## Windows 11 x64
 
@@ -23,6 +23,8 @@ Mediensteuerung und eine Konsole. Die [Release-Version](windows/packaging/README
 prüft beim Start und alle 24 Stunden den signierten Updatefeed. Du kannst
 die automatische Suche abschalten oder unter **Hilfe → Nach Updates suchen**
 selbst starten. Die Installation beginnt erst nach deiner Bestätigung.
+
+![Windows 11 mit Black MIDI und Beispieldaten für Sender und Verlauf](assets/screenshots/windows-black-midi.png)
 
 ## Linux
 
@@ -38,13 +40,13 @@ Unter 780 Pixeln Fensterbreite verschwindet der mittlere Visualizer. Ist kein we
 
 Auf allen drei Plattformen ist Black MIDI voreingestellt. Eine gespeicherte Theme-Auswahl bleibt erhalten.
 
-Die folgenden Bilder zeigen die macOS-App. Das Linux-Bild oben zeigt die native Qt-Oberfläche mit denselben sieben Themes.
+Die folgenden Bilder zeigen die sieben Themes der macOS-App mit Beispieldaten. Unter Windows und Linux sind dieselben Themes verfügbar.
 
-<p align="center"><img src="assets/screenshots/acid.png" width="860" alt="Acid Rave — Neon-Oszilloskop"></p>
+<p align="center"><img src="assets/screenshots/retro.png" width="860" alt="Retro mit zwei analogen Pegelanzeigen"></p>
 
-| Standard | Retro | Fanzine |
+| Standard | Acid Rave | Fanzine |
 |:--:|:--:|:--:|
-| ![Standard](assets/screenshots/standard.png) | ![Retro](assets/screenshots/retro.png) | ![Fanzine](assets/screenshots/fanzine.png) |
+| ![Standard](assets/screenshots/standard.png) | ![Acid Rave](assets/screenshots/acid.png) | ![Fanzine](assets/screenshots/fanzine.png) |
 | **GuitarAmp** | **Danish** | **Black MIDI** |
 | ![GuitarAmp](assets/screenshots/guitaramp.png) | ![Danish](assets/screenshots/danish.png) | ![Black MIDI](assets/screenshots/midi.png) |
 
@@ -54,7 +56,8 @@ Bei laufender Desktop-App ab Version 1.10.20 durchsuchen
 `mucke-baby find --name 'Jazz'` und `mucke-baby find --group 'Nachtsender'` die
 Senderliste. `mucke-baby play STATION_ID` startet einen gespeicherten Sender,
 `mucke-baby current-title` fragt den aktuellen Titel ab. Unter macOS liegt das
-Programm im App-Bundle unter `Contents/MacOS/mucke-baby`. JSON-Felder und Exitcodes
+Programm im App-Bundle unter `Contents/MacOS/mucke-baby`, unter Windows heißt es
+`mucke-baby.exe`. JSON-Felder und Exitcodes
 stehen in der [Kommandozeilenreferenz](docs/cli.md).
 
 ## Unter macOS starten (Kommandozeile / headless-tauglich)
@@ -139,13 +142,14 @@ Vollständige Aufstellung in [`THIRD-PARTY.md`](THIRD-PARTY.md). Kurz:
 - **VLCKit / libVLC** — **LGPL-2.1-or-later**, dynamisch gelinkt und im Bundle austauschbar. Quelle: <https://code.videolan.org/videolan/VLCKit>.
 - **Theme-Texturen & App-Icon** — lokal mit einem Apache-2.0-Modell erzeugt.
 - **Qt 6 und libpulse** — Systembibliotheken unter Linux; vollständige Hinweise und Quelllinks stehen in `THIRD-PARTY.md`.
-- **Schriften** — Systemschriften; das Linux-Fanzine-Theme enthält Zilla Slab unter der SIL Open Font License 1.1. **Sender-URLs** sind Fakten; die Streams gehören den jeweiligen Sendern.
+- **Schriften** — Systemschriften; unter Linux und Windows enthält das Fanzine-Theme Zilla Slab unter der SIL Open Font License 1.1. **Sender-URLs** sind Fakten; die Streams gehören den jeweiligen Sendern.
 
 **Projekt-Lizenz:** [MIT](LICENSE) für den eigenen Quellcode dieses Projekts. Das eingebettete VLCKit/libVLC behält seine **LGPL-2.1-or-later**-Lizenz (dynamisch gelinkt und austauschbar; Pflichten erfüllt durch diesen Hinweis + den Quell-Link oben).
 
 ## Voraussetzungen
 
 - **macOS-Quellcodebau:** macOS 14.2+, Apple Silicon und Xcode einschließlich der Werkzeuge für App-Intents-Metadaten.
+- **Windows 11 x64:** Das Setup enthält die Laufzeitbibliotheken. Für den [Eigenbau](docs/windows.md) werden Visual Studio 2022 mit C++ und Windows SDK, PowerShell 7.2+, CMake und Ninja benötigt.
 - **Linux:** x86-64, Qt ab 6.4, libVLC 3 und PulseAudio oder PipeWire-Pulse. FFmpeg wird für den Export benötigt. Siehe [Laufzeit- und Buildabhängigkeiten](docs/linux.md).
 
 

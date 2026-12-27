@@ -3,7 +3,11 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## Unveröffentlicht
+## 1.10.27 — 2026-12-27
+
+- Seit dem letzten macOS- und Linux-Paket lassen sich gespeicherte Sender
+  per Kommandozeile suchen und starten sowie der aktuelle Titel abfragen.
+  macOS meldet Fehler beim Speichern und Wiederherstellen des Verlaufs.
 
 - Unter Windows entfernt „Verlauf löschen“ auch die automatische Sicherung.
   Gelöschte Titel kehren dadurch bei der Wiederherstellung nicht zurück.
