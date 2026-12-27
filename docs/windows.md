@@ -47,6 +47,10 @@ Das Setup verändert den Suchpfad nicht.
 - Sender, Einstellungen und Verlauf liegen unter `%LOCALAPPDATA%\MuckeBaby`.
   Der Austausch mit anderen Plattformen erfolgt über Bibliotheksexport und
   -import. Die lokalen Arbeitsdateien sind plattformspezifisch.
+- „Verlauf löschen“ entfernt nach Bestätigung alle Einträge und die
+  automatische Verlaufssicherung. Aufnahmen und Merkliste bleiben erhalten.
+  Ist eine der beiden Verlaufsdateien gesperrt, die Sperre aufheben und
+  das Löschen erneut versuchen.
 - Aufnahmen sind anfangs ausgeschaltet. Nach Zustimmung landen sie unter
   `MuckeBaby\Aufnahmen` im persönlichen Musikordner. Bei weniger als 10 GiB
   freiem Platz stoppt die Aufnahme. Nach 24 Stunden beginnt die nächste

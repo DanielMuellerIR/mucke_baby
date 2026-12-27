@@ -2075,8 +2075,15 @@ class MainWindow::Impl {
         QMenu menu(q);
         if (!fromBookmarks) {
             auto *clear = menu.addAction(germanOrEnglish("Verlauf löschen …", "Clear history …"), q, [this] {
-                if (confirm(germanOrEnglish("Gesamten Verlauf löschen? Aufnahmen und Merkliste bleiben erhalten.",
-                                 "Clear all history? Recordings and bookmarks are kept.")))
+#ifdef Q_OS_WIN
+                const auto question = germanOrEnglish(
+                    "Gesamten Verlauf und seine automatische Sicherung löschen?\nAufnahmen und Merkliste bleiben erhalten.",
+                    "Clear all history and its automatic backup?\nRecordings and bookmarks are kept.");
+#else
+                const auto question = germanOrEnglish("Gesamten Verlauf löschen? Aufnahmen und Merkliste bleiben erhalten.",
+                                                      "Clear all history? Recordings and bookmarks are kept.");
+#endif
+                if (confirm(question))
                     store->clearHistory();
             });
             clear->setEnabled(!candidates.isEmpty());

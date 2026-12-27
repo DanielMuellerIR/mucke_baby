@@ -1,11 +1,5 @@
 # Offene Produkt- und Laufzeitprüfungen
 
-- Unter Windows kann „Verlauf löschen“ eine wiederherstellbare Kopie
-  hinterlassen. Fehlt die neue Verlaufsdatei oder ist sie beschädigt, kann
-  der alte Verlauf beim nächsten Start wieder erscheinen. Den Umfang der
-  Löschung für die Sicherung festlegen, im Dialog erklären und Neustarts
-  mit fehlender, beschädigter und gesperrter Datei prüfen.
-
 - Windows 11 x64 auf einer frischen Installation ohne Entwicklungswerkzeuge
   prüfen. Physische Medientasten in Fenster, Miniansicht und Infobereich,
   Kopfhörerwechsel, realen Standby, längere Wiederverbindungen, Narrator

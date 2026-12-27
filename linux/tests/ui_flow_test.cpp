@@ -1064,6 +1064,25 @@ class UIFlowTest final : public QObject {
                 QVERIFY(lyrics);
                 capture(menu, "track-actions");
                 menu->close();
+#ifdef Q_OS_WIN
+                auto *clear = action(menu, label("Verlauf löschen …", "Clear history …"));
+                QVERIFY(clear && clear->isEnabled());
+                modal([&] { clear->trigger(); }, [&](QDialog *dialog) {
+                    auto *question = qobject_cast<QMessageBox *>(dialog);
+                    QVERIFY(question);
+                    QCOMPARE(question->defaultButton(), question->button(QMessageBox::No));
+                    auto *message = question->findChild<QLabel *>("qt_msgbox_label");
+                    QVERIFY(message);
+                    auto *accessible = QAccessible::queryAccessibleInterface(message);
+                    QVERIFY(accessible);
+                    const auto text = accessible->text(QAccessible::Name);
+                    QVERIFY(text.contains(label("automatische Sicherung", "automatic backup")));
+                    QVERIFY(text.contains(label("Aufnahmen und Merkliste", "Recordings and bookmarks")));
+                    capture(dialog, "clear-history");
+                    question->button(QMessageBox::No)->click();
+                });
+                QCOMPARE(store.history().size(), 1);
+#endif
                 modal([&] { lyrics->trigger(); },
                       [&](QDialog *dialog) {
                           QCOMPARE(dialog->objectName(), QString("lyricsDialog"));

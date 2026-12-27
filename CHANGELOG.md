@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unveröffentlicht
 
+- Unter Windows entfernt „Verlauf löschen“ auch die automatische Sicherung.
+  Gelöschte Titel kehren dadurch bei der Wiederherstellung nicht zurück.
+  Aufnahmen und Merkliste bleiben erhalten.
 - Linux und Windows wechseln bei einer fehlgeschlagenen AAC-Prüfung sicher
   zur Live-Wiedergabe. Nach einem endgültigen Startfehler endet auch der
   Empfang von Metadaten und Aufnahmedaten.
