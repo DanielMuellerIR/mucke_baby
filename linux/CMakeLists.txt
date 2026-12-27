@@ -36,7 +36,14 @@ target_link_libraries(mucke-baby PRIVATE mucke-ui Qt6::DBus)
 install(TARGETS mucke-baby RUNTIME DESTINATION bin)
 install(FILES packaging/de.danielmuller.muckebaby.desktop DESTINATION share/applications)
 install(FILES ../icons/app-icon-s123.png DESTINATION share/icons/hicolor/1024x1024/apps RENAME mucke-baby.png)
-install(FILES ../LICENSE ../THIRD-PARTY.md ../docs/linux.md ../docs/linux-media-keys.md ../docs/cli.md packaging/nlohmann-json-LICENSE.MIT DESTINATION share/doc/mucke-baby)
+# Veröffentlichte Updater kopieren nur bekannte Dateinamen. Auch bei einem
+# Update mit altem Updater bleibt der neue OFL-Text in der Installation lesbar.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ../THIRD-PARTY.md resources/fonts/geist/OFL.txt)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../THIRD-PARTY.md" third_party_notice)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/geist/OFL.txt" geist_license)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.md"
+    "${third_party_notice}\n## Vollständiger Lizenztext für Geist und Geist Mono\n\n```text\n${geist_license}```\n")
+install(FILES ../LICENSE "${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.md" ../docs/linux.md ../docs/linux-media-keys.md ../docs/cli.md packaging/nlohmann-json-LICENSE.MIT DESTINATION share/doc/mucke-baby)
 install(PROGRAMS packaging/install.sh DESTINATION .)
 install(FILES tools/install.py DESTINATION .)
 install(FILES resources/fonts/OFL.txt DESTINATION share/doc/mucke-baby RENAME ZillaSlab-OFL.txt)

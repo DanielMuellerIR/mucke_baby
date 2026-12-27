@@ -74,6 +74,7 @@ class UpdateTests(unittest.TestCase):
             docs = old / 'share/doc/mucke-baby'; docs.mkdir(parents=True)
             for name in ('LICENSE', 'THIRD-PARTY.md', 'nlohmann-json-LICENSE.MIT', 'ZillaSlab-OFL.txt'):
                 (docs / name).write_text('Fixture license')
+            (docs / 'Geist-OFL.txt').write_text('Fixture Geist OFL')
             desktop = old / 'share/applications'; desktop.mkdir(parents=True)
             (desktop / 'de.danielmuller.muckebaby.desktop').write_text('[Desktop Entry]\nExec=mucke-baby\nIcon=mucke-baby\n')
             icon = old / 'share/icons/hicolor/1024x1024/apps'; icon.mkdir(parents=True)
@@ -92,6 +93,7 @@ class UpdateTests(unittest.TestCase):
             result = update.install_update(candidate, first['directory'] + '/bin/mucke-baby', '1.10.4', lambda _: io.BytesIO(package))
             self.assertEqual(result['version'], '1.10.5')
             self.assertTrue(result['installed'])
+            self.assertEqual((Path(result['directory']) / 'Geist-OFL.txt').read_text(), 'Fixture Geist OFL')
             self.assertEqual(installer.version_of(prefix / 'bin/mucke-baby'), '1.10.5')
             self.assertEqual(protected.read_text(), 'keep me')
             self.assertTrue(Path(first['directory']).exists())
