@@ -398,31 +398,22 @@ bool LibraryStore::load() {
     d->writable = d->historyWritable = d->settingsWritable = locked;
     bool ok = true;
     try {
-        const auto existing = d->read("library.json", 16 * 1024 * 1024, true);
-        if (!existing.isNull()) {
-            try {
-                const auto j = Json::parse(existing.constData(), existing.constData() + existing.size());
-                if (j.is_object() && j.contains("formatVersion") &&
-                    (!j["formatVersion"].is_number_integer() || j["formatVersion"] != 1 ||
-                     !j.contains("format") || j["format"] != localLibraryFormat)) {
-                    d->writable = false;
-                    ok = d->fail(tr("This library uses an unsupported version and remains unchanged."));
-                } else
-                    d->libraryBytes = d->recover("library.json", d->writable, [&](const QByteArray &b) {
-                        auto doc = Json::parse(b.constData(), b.constData() + b.size());
-                        require(requiredString(doc, "format") == localLibraryFormat);
-                        require(doc["formatVersion"] == 1);
-                        require(doc.contains("groups") && doc.contains("bookmarks"));
-                        d->library = parseLibrary(doc);
-                    });
-            } catch (const std::exception &) {
-                d->libraryBytes = d->recover("library.json", d->writable, [&](const QByteArray &b) {
-                    auto j = Json::parse(b.constData(), b.constData() + b.size());
-                    require(j.is_object());
-                    d->library = parseLibrary(j);
-                });
+        d->libraryBytes = d->recover("library.json", d->writable, [&](const QByteArray &b) {
+            const auto doc = Json::parse(b.constData(), b.constData() + b.size());
+            require(doc.is_object());
+            // Eine fremde oder neuere Generation ist kein beschädigtes Dokument.
+            // Auch beim Rückgriff auf den Vorgänger weder archivieren noch ersetzen.
+            if ((doc.contains("formatVersion") &&
+                 (!doc["formatVersion"].is_number_integer() || doc["formatVersion"] != 1 ||
+                  !doc.contains("format"))) ||
+                (doc.contains("format") && doc["format"] != localLibraryFormat)) {
+                d->writable = false;
+                ok = d->fail(tr("This library uses an unsupported version and remains unchanged."));
+                return;
             }
-        }
+            require(doc.contains("formatVersion") && doc.contains("groups") && doc.contains("bookmarks"));
+            d->library = parseLibrary(doc);
+        });
         if (d->libraryBytes.isNull() && d->writable) {
             d->library = {};
             QFile seed(":/Resources/seed-stations.example.json");
@@ -461,6 +452,11 @@ bool LibraryStore::load() {
         d->settings = LibrarySettings::defaults();
         d->settingsBytes = d->recover("settings.json", d->settingsWritable, [&](const QByteArray &b) {
             d->settings = LibrarySettings::decode(b);
+#ifdef Q_OS_WIN
+            // Die verlorene neuere Generation könnte die Freigabe widerrufen haben.
+            if (!d->documents.value("settings.json").current)
+                d->settings["recordingEnabled"] = false;
+#endif
         });
     } catch (const std::exception &e) {
         d->settingsWritable = false;

@@ -277,6 +277,32 @@ int main(int argc, char **argv) {
         }
 #ifdef Q_OS_WIN
         {
+            const auto dir = tmp.filePath("newer-backup");
+            check(QDir().mkpath(dir), "create downgrade fixture");
+            const auto previous = dir + "/.mucke-library.json.previous";
+            const auto newer = bytes(DataTest::emptyLibrary(2));
+            write(previous, newer);
+            write(dir + "/library.json", "{");
+            LibraryStore reader(dir);
+            check(!reader.load() && !reader.saveStation(s) && read(previous) == newer
+                      && !QFile::exists(dir + "/library.json"), "unsupported backup remains protected");
+        }
+        for (const bool damaged : {false, true}) {
+            const auto dir = tmp.filePath(damaged ? "broken-settings" : "missing-settings");
+            {
+                LibraryStore writer(dir);
+                check(writer.load() && writer.saveSettings({{"recordingEnabled", true}, {"autostart", "last"}})
+                          && writer.saveSettings({{"recordingEnabled", false}}), "disable a prior recording opt-in");
+            }
+            const auto settings = dir + "/settings.json";
+            if (damaged) write(settings, "{");
+            else check(QFile::remove(settings), "remove current settings");
+            LibraryStore recovered(dir);
+            check(recovered.load() && recovered.settings()["autostart"] == "last"
+                      && !recovered.settings()["recordingEnabled"].toBool(true),
+                  "recovered settings never reactivate recording");
+        }
+        {
             const auto recovery = tmp.filePath("index-recovery");
             const auto index = recovery + "/library.json";
             const auto oldIndex = recovery + "/.mucke-library.json.previous";
