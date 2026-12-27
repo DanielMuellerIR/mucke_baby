@@ -97,6 +97,11 @@ Für das Fanzine-Theme unter Linux und Windows sind unveränderte Regular- und B
 sowie der [vollständige Lizenztext](linux/resources/fonts/OFL.txt) liegen im Repo.
 Das Linux-Archiv enthält zusätzlich `ZillaSlab-OFL.txt`, das Windows-Paket `licenses/OFL.txt`.
 
+**Geist** und **Geist Mono** von Vercel sind unter der SIL Open Font License 1.1
+eingebettet. [Herkunft, Version und Prüfsummen](linux/resources/fonts/geist/SOURCE.json)
+und der [Lizenztext](linux/resources/fonts/geist/OFL.txt) liegen im Quellbaum.
+Beide Pakete liefern den Lizenztext als `Geist-OFL.txt` mit.
+
 App-Icon und Theme-Texturen wurden lokal mit mflux und Z-Image-Turbo erzeugt.
 Das [Modell Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo)
 steht laut Modellkarte unter Apache-2.0. Diese Modelllizenz ist keine gesonderte

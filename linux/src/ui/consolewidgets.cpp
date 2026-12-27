@@ -113,7 +113,7 @@ const QString &monoFamily() {
 #endif
     return family;
 }
-const QString &sansFamily() {
+const QString &systemSansFamily() {
 #ifdef Q_OS_WIN
     static const QString family = installedFamily({"Segoe UI", "Arial"}, QFontDatabase::GeneralFont);
 #else
@@ -123,8 +123,8 @@ const QString &sansFamily() {
 }
 } // namespace
 Colors colors(const QString &id) {
-    const auto &sans = sansFamily();
-    const auto &mono = monoFamily();
+    static const QString sans = "Geist";
+    static const QString mono = "Geist Mono";
 #ifdef Q_OS_WIN
     static const QString serif = installedFamily({"Georgia", "Cambria", "Times New Roman"}, QFontDatabase::GeneralFont);
 #else
@@ -162,6 +162,11 @@ void initializeFonts() {
     static const bool initialized = [] {
         QFontDatabase::addApplicationFont(":/fonts/ZillaSlab-Regular.ttf");
         QFontDatabase::addApplicationFont(":/fonts/ZillaSlab-Bold.ttf");
+        QFontDatabase::addApplicationFont(":/fonts/Geist-Regular.otf");
+        QFontDatabase::addApplicationFont(":/fonts/Geist-SemiBold.otf");
+        QFontDatabase::addApplicationFont(":/fonts/Geist-Bold.otf");
+        QFontDatabase::addApplicationFont(":/fonts/GeistMono-Regular.otf");
+        QFontDatabase::addApplicationFont(":/fonts/GeistMono-Bold.otf");
         return true;
     }();
     Q_UNUSED(initialized);
@@ -874,7 +879,7 @@ void Visualizer::paintEvent(QPaintEvent *) {
         p.setPen(QPen(QBrush(gradient), theme == "fanzine" ? 1.5 : 2));
         p.drawPath(trace);
         p.setPen(alpha(first, .45));
-        p.setFont(consoleFont(monoFamily(), 8, QFont::Bold));
+        p.setFont(consoleFont(theme == "fanzine" ? monoFamily() : c.font, 8, QFont::Bold));
         p.drawText(QPointF(area.left() + 4, area.bottom() - 4), theme == "fanzine" ? "OSC" : "SCOPE");
     }
 }
@@ -945,7 +950,7 @@ void VolumeKnob::paintEvent(QPaintEvent *) {
     p.drawLine(center + QPointF(std::cos(angle) * 5, std::sin(angle) * 5),
                center + QPointF(std::cos(angle) * 12, std::sin(angle) * 12));
     p.setPen(tint);
-    p.setFont(consoleFont(sansFamily(), 8, QFont::DemiBold));
+    p.setFont(consoleFont(theme == "retro" ? systemSansFamily() : colors(theme).font, 8, QFont::DemiBold));
     p.drawText(QRectF(0, 34, width(), 10), Qt::AlignCenter, "VOL");
     if (hasFocus()) {
         p.setPen(QPen(tint, 1, Qt::DotLine));

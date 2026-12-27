@@ -1569,6 +1569,7 @@ class MainWindow::Impl {
         volume->setVisible(!knob);
         volumeKnob->setVisible(knob);
         volumeKnob->tint = c.accent;
+        volumeKnob->theme = id;
         volumeKnob->update();
         historyHeading->setText(tabs->currentIndex() == 1   ? germanOrEnglish("Merkliste", "Bookmarks")
                                 : tabs->currentIndex() == 2 ? germanOrEnglish("Aufnahmen", "Recordings")

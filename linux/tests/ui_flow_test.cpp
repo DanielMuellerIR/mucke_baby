@@ -627,6 +627,12 @@ class UIFlowTest final : public QObject {
         QDir().mkpath(directory);
         Console::initializeFonts();
         QVERIFY(QFontDatabase::families().contains("Zilla Slab"));
+        for (const auto &theme : {"schlicht", "danish", "stack"})
+            QCOMPARE(QFontInfo(QFont(Console::colors(theme).font)).family(), QString("Geist"));
+        for (const auto &theme : {"acid", "midi"})
+            QCOMPARE(QFontInfo(QFont(Console::colors(theme).font)).family(), QString("Geist Mono"));
+        QCOMPARE(Console::colors("stack").titleFont, Console::colors("retro").titleFont);
+        QCOMPARE(Console::colors("fanzine").font, QString("Zilla Slab"));
         for (const auto &theme : {"schlicht","acid","retro","fanzine","stack","danish","midi"}) {
             Console::Visualizer visual; visual.theme=theme; visual.resize(300,500); visual.show();
             QApplication::processEvents(); const auto silent=visual.grab().toImage();

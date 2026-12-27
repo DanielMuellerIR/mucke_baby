@@ -40,6 +40,7 @@ install(FILES ../LICENSE ../THIRD-PARTY.md ../docs/linux.md ../docs/linux-media-
 install(PROGRAMS packaging/install.sh DESTINATION .)
 install(FILES tools/install.py DESTINATION .)
 install(FILES resources/fonts/OFL.txt DESTINATION share/doc/mucke-baby RENAME ZillaSlab-OFL.txt)
+install(FILES resources/fonts/geist/OFL.txt DESTINATION share/doc/mucke-baby RENAME Geist-OFL.txt)
 option(MUCKE_BUILD_TESTS "Linux-Regressionstests bauen" ON)
 if(MUCKE_BUILD_TESTS)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Test)

@@ -109,6 +109,8 @@ def install(binary, prefix, source_root, publish=None):
             shutil.copy2((packaging if checkout else licenses) / 'nlohmann-json-LICENSE.MIT', staged / 'nlohmann-json-LICENSE.MIT')
             font_license = source_root / 'linux/resources/fonts/OFL.txt' if checkout else licenses / 'ZillaSlab-OFL.txt'
             shutil.copy2(font_license, staged / 'ZillaSlab-OFL.txt')
+            geist_license = source_root / 'linux/resources/fonts/geist/OFL.txt' if checkout else licenses / 'Geist-OFL.txt'
+            shutil.copy2(geist_license, staged / 'Geist-OFL.txt')
             (staged / 'manifest.json').write_text(json.dumps({
                 'version': version, 'sha256': digest,
                 'installedAt': datetime.now(timezone.utc).isoformat()

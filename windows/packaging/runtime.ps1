@@ -27,6 +27,7 @@ Get-ChildItem "$deps\vlc\plugins" -File -Recurse -Filter '*.dll' | ForEach-Objec
 }
 Copy-Item "$Audio\bin\ffmpeg.exe","$Audio\bin\ffprobe.exe" $runtime
 Copy-Item "$repo\LICENSE","$repo\THIRD-PARTY.md","$repo\linux\resources\fonts\OFL.txt" $licenses
+Copy-Item "$repo\linux\resources\fonts\geist\OFL.txt" "$licenses\Geist-OFL.txt"
 Copy-Item "$deps\vlc\COPYING.txt" "$licenses\VLC.txt"
 Copy-Item "$Audio\LICENSE.txt" "$licenses\FFmpeg.txt"
 Copy-Item "$PSScriptRoot\VC-Runtime-*.txt" $licenses

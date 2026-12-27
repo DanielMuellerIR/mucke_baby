@@ -3,6 +3,12 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- Unter Windows und Linux verwenden Schlicht und Danish Geist. Stack nutzt
+  Geist für die Oberfläche und behält Serifenschrift für die Titel. Acid Rave
+  und Black MIDI verwenden Geist Mono.
+
 ## 1.10.27 — 2026-12-27
 
 - Seit dem letzten macOS- und Linux-Paket lassen sich gespeicherte Sender

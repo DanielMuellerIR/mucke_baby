@@ -171,6 +171,7 @@ class VolumeKnob final : public QSlider {
 
   public:
     QColor tint;
+    QString theme;
     explicit VolumeKnob(QWidget *parent = nullptr);
 
   protected:

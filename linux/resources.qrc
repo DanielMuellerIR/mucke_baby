@@ -17,4 +17,9 @@
 <file alias="themes/retro/paper.png">../Resources/themes/retro/paper.png</file>
 <file alias="fonts/ZillaSlab-Regular.ttf">resources/fonts/ZillaSlab-Regular.ttf</file>
 <file alias="fonts/ZillaSlab-Bold.ttf">resources/fonts/ZillaSlab-Bold.ttf</file>
+<file alias="fonts/Geist-Regular.otf">resources/fonts/geist/Geist-Regular.otf</file>
+<file alias="fonts/Geist-SemiBold.otf">resources/fonts/geist/Geist-SemiBold.otf</file>
+<file alias="fonts/Geist-Bold.otf">resources/fonts/geist/Geist-Bold.otf</file>
+<file alias="fonts/GeistMono-Regular.otf">resources/fonts/geist/GeistMono-Regular.otf</file>
+<file alias="fonts/GeistMono-Bold.otf">resources/fonts/geist/GeistMono-Bold.otf</file>
 </qresource></RCC>
