@@ -3,6 +3,22 @@
 All notable changes to "Mucke, Baby!" are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unveröffentlicht
+
+- Linux und Windows wechseln bei einer fehlgeschlagenen AAC-Prüfung sicher
+  zur Live-Wiedergabe. Nach einem endgültigen Startfehler endet auch der
+  Empfang von Metadaten und Aufnahmedaten.
+- Windows schützt den Aufnahmeindex bei gesperrten Dateien und respektiert
+  neuere Bibliotheksformate auch bei der Wiederherstellung. Wiederhergestellte
+  Einstellungen aktivieren die Aufnahme erst nach erneuter Zustimmung.
+- Unter Windows blockieren große Exporte die Wiedergabe beim Speichern nicht
+  mehr durch eine zweite Kopie. Lange Titel ergeben gültige Dateinamen.
+- Der Windows-Starter berücksichtigt Profile, relative Pfade und Steuerbefehle
+  auch bei laufender App. Nach einem fehlgeschlagenen Erststart lässt sich die
+  App erneut öffnen. Updates erneuern auch den Starter.
+- Windows verbindet die Mediensteuerung nach einem vorübergehenden Fehler
+  erneut. Die Einstellungen zeigen die tatsächlich belegten Schnelltasten.
+
 ## 1.10.26 — 2026-12-26
 
 - Erstes öffentliches Windows-Paket mit separaten FFmpeg-Werkzeugen für
