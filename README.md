@@ -61,7 +61,7 @@ statuses.
 
 ## Run it on macOS (CLI / headless‑friendly)
 
-No Xcode project — the app is compiled with `swiftc` into a `.app` bundle. Xcode with its App Intents metadata tools is required. The build runs through shell scripts.
+No Xcode project — the app is compiled with `swiftc` into a `.app` bundle. Use Xcode 26.3 or later with the App Intents metadata tools. The build runs through shell scripts.
 
 ```bash
 ./build.sh                                       # build -> "build/Mucke, Baby!.app" (downloads VLCKit once, ~84 MB)
@@ -147,7 +147,7 @@ See [`THIRD-PARTY.md`](THIRD-PARTY.md) for the full breakdown. In short:
 
 ## Requirements
 
-- **macOS source build:** macOS 14.2+, Apple Silicon and Xcode, including the App Intents metadata tools.
+- **macOS source build:** Apple Silicon and a macOS version that supports Xcode 26.3 or later. The compiled app runs on macOS 14.2 or later.
 - **Windows 11 x64:** The installer includes the runtime libraries. [Building from source](docs/windows.md) requires Visual Studio 2022 with C++ and the Windows SDK, PowerShell 7.2+, CMake and Ninja.
 - **Linux:** x86-64, Qt 6.4 or newer, libVLC 3 and PulseAudio or PipeWire-Pulse. FFmpeg is needed for export. See [runtime and build dependencies](docs/linux.md).
 

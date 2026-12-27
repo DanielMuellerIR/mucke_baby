@@ -62,7 +62,7 @@ stehen in der [Kommandozeilenreferenz](docs/cli.md).
 
 ## Unter macOS starten (Kommandozeile / headless-tauglich)
 
-Kein Xcode-Projekt — die App wird mit `swiftc` zu einem `.app`-Bundle kompiliert. Erforderlich ist Xcode mit den Werkzeugen für App-Intents-Metadaten. Der Build läuft über Shell-Skripte.
+Kein Xcode-Projekt — die App wird mit `swiftc` zu einem `.app`-Bundle kompiliert. Verwende Xcode 26.3 oder neuer mit den Werkzeugen für App-Intents-Metadaten. Der Build läuft über Shell-Skripte.
 
 ```bash
 ./build.sh                                       # baut "build/Mucke, Baby!.app" (lädt VLCKit einmalig, ~84 MB)
@@ -148,7 +148,7 @@ Vollständige Aufstellung in [`THIRD-PARTY.md`](THIRD-PARTY.md). Kurz:
 
 ## Voraussetzungen
 
-- **macOS-Quellcodebau:** macOS 14.2+, Apple Silicon und Xcode einschließlich der Werkzeuge für App-Intents-Metadaten.
+- **macOS-Quellcodebau:** Apple Silicon und eine macOS-Version, die Xcode 26.3 oder neuer unterstützt. Die fertige App läuft ab macOS 14.2.
 - **Windows 11 x64:** Das Setup enthält die Laufzeitbibliotheken. Für den [Eigenbau](docs/windows.md) werden Visual Studio 2022 mit C++ und Windows SDK, PowerShell 7.2+, CMake und Ninja benötigt.
 - **Linux:** x86-64, Qt ab 6.4, libVLC 3 und PulseAudio oder PipeWire-Pulse. FFmpeg wird für den Export benötigt. Siehe [Laufzeit- und Buildabhängigkeiten](docs/linux.md).
 
