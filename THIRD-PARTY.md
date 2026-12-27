@@ -1,8 +1,10 @@
 # Fremdbestandteile und Lizenzen
 
-Stand: 2026-12-26. Der eigene Swift- und C++-Quellcode von Mucke, Baby! steht
+Der eigene Swift- und C++-Quellcode von Mucke, Baby! steht
 unter der [MIT-Lizenz](LICENSE). Für Fremdbestandteile gelten deren eigene
-Lizenztexte. Je nach Betriebssystem kommen unterschiedliche Bibliotheken zum Einsatz.
+Lizenztexte. Die Liste beschreibt die Bibliotheken und Paketierung für diesen
+Quellstand. Veröffentlichte Pakete enthalten die Lizenzdateien ihrer jeweiligen
+Version. Relative Links beziehen sich auf den Quellbaum.
 
 ## macOS: VLCKit / libVLC
 
@@ -66,7 +68,10 @@ Die Lizenztexte liegen im Unterordner `licenses` jeder Version.
   oder später. Das [Buildskript](windows/packaging/build-audio.sh) baut
   [FFmpeg](https://github.com/FFmpeg/FFmpeg/commit/aa9f7a5289e6f597d472ac07999080a699975ce7)
   ohne externe Codec-Bibliotheken und ohne Netzwerkzugriff für diese Werkzeuge.
-  Die Optionen stehen in `licenses/FFmpeg-buildconf.txt`. Das abweichende
+  Die Optionen stehen in `licenses/FFmpeg-buildconf.txt`. Für den Windows-Build
+  nutzt das Skript die LLVM-MinGW-Toolchain vom 2026-12-15. `licenses/LLVM-MinGW.txt`
+  und die mitgelieferten `COPYING.*.txt` enthalten die dazugehörigen Lizenzhinweise,
+  darunter die für die MinGW-w64-Laufzeit. Das abweichende
   FFmpeg-Archiv in `dependencies.json` dient lokalen Entwicklungsbuilds und
   der Erzeugung von Testdateien.
 - [libsodium 1.0.23](https://github.com/jedisct1/libsodium/tree/1.0.23-RELEASE)
@@ -77,6 +82,9 @@ Die Lizenztexte liegen im Unterordner `licenses` jeder Version.
   zu [Visual Studio 2022](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution).
   Für sie gelten die [gesonderten Bedingungen](windows/packaging/VC-Runtime-de.txt).
   DirectX-Systemcompiler werden nicht mitgeliefert.
+- [Inno Setup](https://jrsoftware.org/isinfo.php) ab 6.3 erzeugt das
+  Installationsprogramm. Die [Paketierungsanleitung](windows/packaging/README.md)
+  nennt die Voraussetzungen für einen eigenen Build.
 
 Die [Windows-Releases](https://github.com/DanielMuellerIR/mucke_baby/releases)
 enthalten die zugehörigen Quellarchive von Qt Base, den Qt-Übersetzungen,
@@ -117,9 +125,9 @@ zur Laufzeit mit einem versionsbezogenen User-Agent. Die
 ein Katalogdatenbestand wird nicht mitgeliefert.
 
 Musiklinks öffnen Apple Music beziehungsweise Spotify. Songtextabfragen nutzen
-unter Linux und Windows nach einer ausdrücklichen Aktion lyrics.ovh. Die macOS-Erkennung
-nutzt Apple ShazamKit. Es werden keine SDKs dieser Musik- oder Songtextdienste
-unter Linux oder Windows mitgeliefert.
+nach einer ausdrücklichen Aktion lyrics.ovh. Die macOS-Erkennung nutzt Apple
+ShazamKit. Die Linux- und Windows-Pakete sprechen die Dienste über Links
+oder HTTP-Anfragen an.
 
 Aufnahme ist standardmäßig aus. Die App erteilt keine Rechte an fremden Streams
 oder exportierter Musik.

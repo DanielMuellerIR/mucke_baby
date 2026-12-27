@@ -61,10 +61,10 @@ statuses.
 
 ## Run it on macOS (CLI / headless‑friendly)
 
-No Xcode project — the app is compiled with `swiftc` into a `.app` bundle. Use Xcode 26.3 or later with the App Intents metadata tools. The build runs through shell scripts.
+The build script uses `swiftc` to compile the app bundle. Use Xcode 26.3 or later with the App Intents metadata tools.
 
 ```bash
-./build.sh                                       # build -> "build/Mucke, Baby!.app" (downloads VLCKit once, ~84 MB)
+./build.sh                                       # build -> "build/Mucke, Baby!.app" (downloads VLCKit and Sparkle on first build)
 ./run.sh                                         # build + launch
 open "build/Mucke, Baby!.app"                    # launch
 "build/Mucke, Baby!.app/Contents/MacOS/MuckeBaby" # launch with logs (debug)
@@ -118,7 +118,7 @@ open "build/Mucke, Baby!.app"                    # launch
 
 - **Media controls and Shortcuts** expose the current station and title in Control Center. The app supports saved station playback, Stop, volume, title lookup and bookmarks through [Apple Shortcuts](docs/shortcuts.md).
 - **Identify music** opens from the waveform search button in the player. Shazam receives a fingerprint of up to 12 seconds of heard audio. You can cancel, use the match for the current display or save it separately with its source. Identification requires audio permission and internet access. Custom builds need ShazamKit enabled for their signed App ID.
-- **Updates** use a signed Sparkle feed and require confirmation before installation. The app has no telemetry or accounts.
+- **Updates** use a signed Sparkle feed and require confirmation before installation. The app requires no account. See [network requests and local data](#data).
 
 ### Audio permission
 
@@ -132,18 +132,15 @@ On macOS, stations live in an editable JSON file:
 ~/Library/Application Support/MuckeBaby/stations.json
 ```
 
-On first launch it is seeded from `Resources/seed-stations.json` if present, otherwise from the generic `Resources/seed-stations.example.json` (the only list that ships).
+On first launch the app copies the starter list from its bundle. For a local macOS build, `build.sh` uses `Resources/seed-stations.json` when you provide it. Otherwise it bundles `Resources/seed-stations.example.json`, the generic list used for distribution. Linux and Windows always use the generic list.
 
-## Third‑party & licensing
+The app connects to the selected station for playback and live titles. Radio Browser receives catalog searches, and music search links open Apple Music or Spotify. When you request lyrics, the app sends the artist and title to lyrics.ovh. Update checks contact the platform’s release feed. On macOS, music recognition sends an audio fingerprint to Shazam when requested.
 
-See [`THIRD-PARTY.md`](THIRD-PARTY.md) for the full breakdown. In short:
+## Third-party components and licenses
 
-- **VLCKit / libVLC** — **LGPLv2.1‑or‑later**, dynamically linked and replaceable inside the bundle. Source: <https://code.videolan.org/videolan/VLCKit>.
-- **Theme textures & app icon** — generated locally with an Apache‑2.0 model.
-- **Qt 6 and libpulse** — system libraries on Linux; full notices and source links are in `THIRD-PARTY.md`.
-- **Fonts** — system fonts; the Fanzine theme on Linux and Windows includes Zilla Slab under the SIL Open Font License 1.1. **Station URLs** are facts; the streams belong to their broadcasters.
+The macOS bundle includes VLCKit and Sparkle. Windows packages include Qt, libVLC, FFmpeg tools and the Microsoft C++ runtime. Linux uses system libraries and a separately installed FFmpeg. The Linux and Windows source tree includes Zilla Slab under the SIL Open Font License 1.1. See [THIRD-PARTY.md](THIRD-PARTY.md) for the components, versions, notices and source links.
 
-**Project license:** [MIT](LICENSE) for this project's own source code. The bundled VLCKit/libVLC keeps its **LGPL‑2.1‑or‑later** license (dynamically linked and replaceable; obligations met by this notice + the source link above).
+The project’s own source code is under the [MIT License](LICENSE).
 
 ## Requirements
 

@@ -122,6 +122,8 @@ test -s "$APPDIR/Contents/Resources/Metadata.appintents/extract.actionsdata"
 
 cp Resources/Info.plist "$APPDIR/Contents/Info.plist"
 mkdir -p "$APPDIR/Contents/Resources/Licenses"
+install -m 0644 LICENSE "$APPDIR/Contents/Resources/Licenses/LICENSE"
+cmp LICENSE "$APPDIR/Contents/Resources/Licenses/LICENSE"
 cp "$VENDOR/VLCKit-COPYING.txt" "$APPDIR/Contents/Resources/Licenses/VLCKit.txt"
 cp "$SPARKLE_DIR/LICENSE" "$APPDIR/Contents/Resources/Licenses/Sparkle.txt"
 cp THIRD-PARTY.md "$APPDIR/Contents/Resources/Licenses/THIRD-PARTY.md"

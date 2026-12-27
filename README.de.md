@@ -62,10 +62,10 @@ stehen in der [Kommandozeilenreferenz](docs/cli.md).
 
 ## Unter macOS starten (Kommandozeile / headless-tauglich)
 
-Kein Xcode-Projekt — die App wird mit `swiftc` zu einem `.app`-Bundle kompiliert. Verwende Xcode 26.3 oder neuer mit den Werkzeugen für App-Intents-Metadaten. Der Build läuft über Shell-Skripte.
+Das Buildskript kompiliert das App-Bundle mit `swiftc`. Verwende Xcode 26.3 oder neuer mit den Werkzeugen für App-Intents-Metadaten.
 
 ```bash
-./build.sh                                       # baut "build/Mucke, Baby!.app" (lädt VLCKit einmalig, ~84 MB)
+./build.sh                                       # baut "build/Mucke, Baby!.app" (lädt beim ersten Build VLCKit und Sparkle)
 ./run.sh                                         # bauen + starten
 open "build/Mucke, Baby!.app"                    # starten
 "build/Mucke, Baby!.app/Contents/MacOS/MuckeBaby" # starten mit Logs (Debug)
@@ -119,7 +119,7 @@ open "build/Mucke, Baby!.app"                    # starten
 
 - **Mediensteuerung und Kurzbefehle** zeigen Sender und Titel im Kontrollzentrum. [Apple-Kurzbefehle](docs/shortcuts.md) können gespeicherte Sender starten, stoppen, die Lautstärke setzen, Titel abfragen und merken.
 - **Musik erkennen** öffnest du über die Wellenform-Suche. Shazam bekommt einen Fingerabdruck von bis zu zwölf Sekunden gehörter Musik. Du kannst abbrechen, den Treffer für die Anzeige übernehmen oder mit seiner Herkunft merken. Die Erkennung benötigt Audiofreigabe und Internet. Bei eigenen Builds muss ShazamKit für die signierte App-ID aktiviert sein.
-- **Updates** nutzen den signierten Sparkle-Feed und werden nach Bestätigung installiert. Die App braucht weder Konten noch Telemetrie.
+- **Updates** nutzen den signierten Sparkle-Feed und werden nach Bestätigung installiert. Die App benötigt kein Konto. Siehe [Netzwerkzugriffe und lokale Daten](#daten).
 
 ### Audiofreigabe
 
@@ -133,18 +133,15 @@ Unter macOS liegen die Sender in einer editierbaren JSON-Datei:
 ~/Library/Application Support/MuckeBaby/stations.json
 ```
 
-Beim ersten Start wird sie aus `Resources/seed-stations.json` befüllt, falls vorhanden, sonst aus der generischen `Resources/seed-stations.example.json` (die einzige mitgelieferte Liste).
+Beim ersten Start übernimmt die App die Startliste aus dem Bundle. Bei einem lokalen macOS-Build verwendet `build.sh` die Datei `Resources/seed-stations.json`, wenn du sie angelegt hast. Sonst bindet es `Resources/seed-stations.example.json` ein, die allgemeine Liste für die Weitergabe. Linux und Windows verwenden immer die allgemeine Liste.
 
-## Fremdbestandteile & Lizenzen
+Die App verbindet sich für die Wiedergabe und Live-Titel mit dem gewählten Sender. Katalogsuchen gehen an Radio Browser und Musiklinks öffnen Apple Music oder Spotify. Auf Wunsch fragt die App Interpret und Titel bei lyrics.ovh ab, um den Songtext zu suchen. Die Updatesuche prüft den jeweiligen Veröffentlichungsfeed. Unter macOS sendet die Musikerkennung auf Wunsch einen Audio-Fingerabdruck an Shazam.
 
-Vollständige Aufstellung in [`THIRD-PARTY.md`](THIRD-PARTY.md). Kurz:
+## Fremdbestandteile und Lizenzen
 
-- **VLCKit / libVLC** — **LGPL-2.1-or-later**, dynamisch gelinkt und im Bundle austauschbar. Quelle: <https://code.videolan.org/videolan/VLCKit>.
-- **Theme-Texturen & App-Icon** — lokal mit einem Apache-2.0-Modell erzeugt.
-- **Qt 6 und libpulse** — Systembibliotheken unter Linux; vollständige Hinweise und Quelllinks stehen in `THIRD-PARTY.md`.
-- **Schriften** — Systemschriften; unter Linux und Windows enthält das Fanzine-Theme Zilla Slab unter der SIL Open Font License 1.1. **Sender-URLs** sind Fakten; die Streams gehören den jeweiligen Sendern.
+Das macOS-Bundle enthält VLCKit und Sparkle. Die Windows-Pakete enthalten Qt, libVLC, FFmpeg-Werkzeuge und die Microsoft-C++-Laufzeit. Linux verwendet Systembibliotheken und ein separat installiertes FFmpeg. Im Quellbaum für Linux und Windows liegen Zilla Slab unter der SIL Open Font License 1.1. Bestandteile, Versionen, Lizenzhinweise und Quelllinks stehen in [THIRD-PARTY.md](THIRD-PARTY.md).
 
-**Projekt-Lizenz:** [MIT](LICENSE) für den eigenen Quellcode dieses Projekts. Das eingebettete VLCKit/libVLC behält seine **LGPL-2.1-or-later**-Lizenz (dynamisch gelinkt und austauschbar; Pflichten erfüllt durch diesen Hinweis + den Quell-Link oben).
+Für den eigenen Quellcode gilt die [MIT-Lizenz](LICENSE).
 
 ## Voraussetzungen
 
