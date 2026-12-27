@@ -1,6 +1,7 @@
 #include "ui/updatedialog.h"
 
 #include <QDialog>
+#include <cstdlib>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -57,7 +58,7 @@ private slots:
         const QDir applicationCacheRoot = QFileInfo(cache).dir();
         // Der Test räumt ausschließlich das für diesen Prozess generierte Verzeichnis auf.
         QCOMPARE(applicationCacheRoot.dirName(), QCoreApplication::applicationName());
-        if (caseName == "cleanup-finished-setup") {
+        if (caseName == "cleanup-finished-setup" || caseName == "cleanup-download") {
             QVERIFY(applicationCacheRoot.exists());
             QVERIFY(!QDir(cache).entryList({"update-*"}, QDir::Dirs).isEmpty());
         } else {
@@ -106,10 +107,23 @@ private slots:
             QVERIFY(notes);
             QCOMPARE(notes->toPlainText(), QStringLiteral("Locally signed fixture"));
             QVERIFY(!fixtureRoot.exists("mucke-setup-started"));
+            if (caseName == "cleanup-download") {
+                QVERIFY(QDir(cache).entryList({"update-*"}, QDir::Dirs).isEmpty());
+                return;
+            }
             if (caseName == "later") {
                 dialog->reject();
             } else {
                 QTest::mouseClick(install, Qt::LeftButton);
+                if (caseName == "abort-download") {
+                    const auto entries = QDir(cache).entryList({"update-*"}, QDir::Dirs);
+                    QCOMPARE(entries.size(), 1);
+                    const QDir folder(QDir(cache).filePath(entries.first()));
+                    QVERIFY(folder.exists("mucke-setup-cleanup"));
+                    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(folder.filePath("MuckeBaby-Setup.exe")).size() > 0, 10000);
+                    // Ohne Destruktoren abbrechen, wie bei einem Prozessabsturz.
+                    std::_Exit(42);
+                }
                 if (caseName == "quit-during-setup") {
                     QTRY_VERIFY_WITH_TIMEOUT(fixtureRoot.exists("mucke-setup-armed"), 15000);
                     QVERIFY(!fixtureRoot.exists("mucke-setup-started"));

@@ -37,6 +37,9 @@ das Angebot. Ein Installationspaket gleicher Länge mit verändertem SHA-256
 wird heruntergeladen und verworfen. Die Probe wertet den Dialogstatus,
 den Installationszustand, die Markerdatei und die HTTP-Aufrufe aus.
 
+Ein Prozessabbruch mitten im Download prüft, dass der nächste Updatecheck
+die unvollständige Datei wieder entfernt.
+
 Der Test startet auch Setup, beendet den Qt-Prozess und lässt erst danach
 das Markerprogramm fortfahren. Ein zweiter Appstart muss dessen
 Installationszustand erkennen und den zurückgelassenen Download entfernen.

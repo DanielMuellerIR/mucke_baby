@@ -135,6 +135,15 @@ def handler_factory(resources, calls):
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
+            if self.path == DOWNLOAD and resources.get("partial"):
+                self.wfile.write(body[:len(body) // 2])
+                self.close_connection = True
+                self.connection.settimeout(12)
+                try:
+                    self.connection.recv(1)
+                except ConnectionResetError:
+                    pass  # Der Test beendet die Gegenseite absichtlich ohne TLS-Abmeldung.
+                return
             self.wfile.write(body)
 
         def log_message(self, *_):
@@ -211,6 +220,7 @@ def main():
         "bad-signature": [FEED, SIGNATURE],
         "wrong-ca": [],
         "quit-during-setup": [FEED, SIGNATURE, PACKAGE, DOWNLOAD],
+        "abort-download": [FEED, SIGNATURE, PACKAGE, DOWNLOAD],
     }
     with tempfile.TemporaryDirectory(prefix="mucke-dialog-") as workdir:
         work = Path(workdir)
@@ -239,6 +249,14 @@ def main():
                     print(f"Windows update dialog: {case}", flush=True)
                     if case == "quit-during-setup":
                         (install / "mucke-setup-gated").touch()
+                    resources["partial"] = case == "abort-download"
+                    if case == "abort-download":
+                        run = subprocess.run([fixture], cwd=install, env=environment, timeout=40)
+                        if run.returncode != 42 or calls != expected:
+                            raise AssertionError(f"Download-Abbruch nicht erreicht: {run.returncode}, {calls}")
+                        calls.clear()
+                        expected = [FEED, SIGNATURE]
+                        environment["MUCKE_FIXTURE_UPDATE_CASE"] = "cleanup-download"
                     subprocess.run([fixture], cwd=install, env=environment, check=True, timeout=40)
                     if calls != expected:
                         raise AssertionError(f"{case}: HTTP-Aufrufe {calls!r}, erwartet {expected!r}")

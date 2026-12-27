@@ -17,6 +17,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QLabel>
 #include <QNetworkAccessManager>
@@ -192,14 +193,13 @@ quint64 processCreationTime(HANDLE process) {
     return (static_cast<quint64>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime;
 }
 
-void recordSetupProcess(const QString &directory, HANDLE process, DWORD pid) {
+bool recordCacheOwner(const QString &directory, HANDLE process, DWORD pid) {
     const auto creation = processCreationTime(process);
-    if (!creation) return;
-    QFile marker(QDir(directory).filePath(cleanupName));
-    if (marker.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-        marker.write("mucke-setup-v1 " + QByteArray::number(static_cast<quint64>(pid))
-                     + ' ' + QByteArray::number(creation) + '\n');
-    }
+    if (!creation) return false;
+    QSaveFile marker(QDir(directory).filePath(cleanupName));
+    const auto bytes = "mucke-setup-v1 " + QByteArray::number(static_cast<quint64>(pid))
+        + ' ' + QByteArray::number(creation) + '\n';
+    return marker.open(QIODevice::WriteOnly) && marker.write(bytes) == bytes.size() && marker.commit();
 }
 
 bool setupStillRunning(DWORD pid, quint64 creation) {
@@ -437,7 +437,10 @@ class UpdateDialog final : public QDialog {
         }
         CloseHandle(process.hThread);
         setupProcess = process.hProcess;
-        recordSetupProcess(temporary->path(), setupProcess, process.dwProcessId);
+        // Bei einem Schreibfehler bleibt der App-Marker gültig. Das laufende
+        // Setup selbst schützt seine EXE zusätzlich vor dem Löschen.
+        if (!recordCacheOwner(temporary->path(), setupProcess, process.dwProcessId))
+            qWarning("Cannot transfer update cache ownership to setup");
         setupPoll.start(200);
     }
 
@@ -494,7 +497,8 @@ class UpdateDialog final : public QDialog {
         }
         temporary = std::make_unique<QTemporaryDir>(QDir(cache).filePath("update-XXXXXX"));
         packageBody.setFileName(temporary->filePath(packageName));
-        if (!temporary->isValid() || !packageBody.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        if (!temporary->isValid() || !recordCacheOwner(temporary->path(), GetCurrentProcess(), GetCurrentProcessId())
+            || !packageBody.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
             finishInstallation(installError());
             return;
         }
