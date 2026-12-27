@@ -76,14 +76,10 @@ mkdir -p "$APPDIR/Contents/MacOS" "$APPDIR/Contents/Resources" "$APPDIR/Contents
 xcrun --find appintentsmetadataprocessor >/dev/null
 TOOLCHAIN="$(xcrun --find swiftc)"
 TOOLCHAIN="${TOOLCHAIN%/usr/bin/swiftc}"
-python3 - "$TOOLCHAIN" "$BUILD" <<'PYMETA'
-import json,sys
-from pathlib import Path
-root,build=map(Path,sys.argv[1:])
-protocols=json.loads((root/'usr/share/swift/SwiftConstantValues/AppIntents.json').read_text())
-if isinstance(protocols,dict): protocols=protocols['constValueProtocols']
-(build/'intent-protocols.json').write_text(json.dumps(protocols))
-PYMETA
+# Die Protokolle aus RadioIntents.swift explizit an swiftc übergeben.
+# So bleibt der Build unabhängig von der Xcode-internen AppIntents.json.
+printf '%s\n' '["AppEntity", "AppIntent", "AppShortcutsProvider", "EntityQuery"]' \
+  > "$BUILD/intent-protocols.json"
 
 echo "Kompiliere …"
 swiftc -O -whole-module-optimization -parse-as-library -strict-concurrency=complete \
