@@ -8,7 +8,7 @@ Medienfunktionen wie die Linux-App. Die Windows-spezifischen Teile liegen in
 
 Vorausgesetzt werden Windows 11 x64, PowerShell 7.2 oder neuer, Visual Studio
 2022 (Community oder Build Tools) mit C++-Desktopwerkzeugen, Windows SDK, CMake ab 3.24 und
-Ninja. Inno Setup 6 wird nur für die Installationsdatei benötigt.
+Ninja. Für die Installationsdatei wird Inno Setup ab 6.3 benötigt.
 In einer eigenen PowerShell-Sitzung im Projektordner ausführen.
 
 ```powershell

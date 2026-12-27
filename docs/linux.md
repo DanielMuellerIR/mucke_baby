@@ -160,6 +160,9 @@ einen gemessenen Notenverlauf mit 140 feinen Zeilen und stufenlosen Energiefarbe
 von Türkis über Pink bis Weiß. Acid und Standard zeigen das Oszilloskop. Alle
 Visualizer reagieren auf den eigenen Audioausgang; bei Stille bleiben sie ruhig.
 Native Fensterrahmen und Systemschriften können sich von macOS unterscheiden.
+Im aktuellen Quellstand verwenden Standard, Danish und die Oberfläche von
+GuitarAmp Geist, Acid Rave und Black MIDI verwenden Geist Mono. Details zu den
+eingebetteten Schriften stehen in den [Lizenzhinweisen](../THIRD-PARTY.md#schriften-und-bilder).
 
 Sender lassen sich mit einem Klick oder per Eingabetaste aktivieren. Erneutes
 Aktivieren des laufenden Senders stoppt ihn. Leertaste steuert die markierte
