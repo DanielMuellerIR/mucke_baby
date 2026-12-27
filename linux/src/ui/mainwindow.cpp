@@ -2398,7 +2398,7 @@ class MainWindow::Impl {
         for (int i = 0; i < 5; ++i) {
             auto *c = stationCombo(i < quickIDs.size() ? quickIDs[i].toString() : QString());
             quickSlotControls.append(c);
-            qf->addRow(QString("Alt+%1").arg(i + 1), c);
+            qf->addRow(stationSlots[i]->shortcut().toString(QKeySequence::NativeText), c);
         }
         pages->addTab(quick, germanOrEnglish("Schnelltasten", "Quick slots"));
         auto *audio = new QWidget;

@@ -7,6 +7,8 @@
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QWidget>
+#include <QTimer>
+#include <QVariant>
 #include <qt_windows.h>
 #include <cstdio>
 #include <cwchar>
@@ -94,6 +96,19 @@ int main(int argc, char **argv) {
         window.show();
         return app.exec();
     }
+    const auto handle = window.winId();
+    transport.setProperty("failNextWrite", true);
+    transport.publish({MediaStatus::Paused, true, false, true, QStringLiteral("Retry"), {}, {}});
+    if (transport.isAvailable()) return fail("SMTC simulated write failure");
+    QEventLoop retry;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, &retry, [&] {
+        if (transport.isAvailable()) retry.quit();
+    });
+    poll.start(50);
+    QTimer::singleShot(5000, &retry, &QEventLoop::quit);
+    retry.exec();
+    if (!transport.isAvailable() || window.winId() != handle) return fail("SMTC rebind on unchanged window");
     const QTemporaryDir directory;
     if (!directory.isValid() || !checkPipe(directory.path())) return fail("Named Pipe");
     if (!checkSessionMessages()) return fail("Session messages");

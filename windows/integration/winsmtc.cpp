@@ -2,6 +2,10 @@
 #include <QEvent>
 #include <QPointer>
 #include <QWidget>
+#include <QTimer>
+#ifdef MUCKE_SMTC_PROBE
+#include <QVariant>
+#endif
 #include <qt_windows.h>
 #include <systemmediatransportcontrolsinterop.h>
 #include <winrt/Windows.Foundation.h>
@@ -42,6 +46,8 @@ public:
             // Qt hat für die Bedienoberfläche gegebenenfalls bereits OLE im STA initialisiert.
             winrt::init_apartment(winrt::apartment_type::single_threaded);
             apartment = true;
+            retry.setSingleShot(true);
+            QObject::connect(&retry, &QTimer::timeout, owner, [this] { rebind(); });
             rebind();
             window->installEventFilter(owner);
         } catch (const winrt::hresult_error &error) {
@@ -86,9 +92,11 @@ public:
             });
             boundWindow = handle;
             writeState();
+            retry.stop();
+            retryDelay = 1000;
         } catch (const winrt::hresult_error &error) {
             warn(error);
-            unbind();
+            retryBinding();
         }
     }
 
@@ -101,7 +109,7 @@ public:
             writeState();
         } catch (const winrt::hresult_error &error) {
             warn(error);
-            unbind();
+            retryBinding();
         }
     }
 
@@ -129,6 +137,13 @@ private:
 
     void writeState() {
         if (!controls) return;
+#ifdef MUCKE_SMTC_PROBE
+        // Nur das separate Prüfprogramm kann den einmaligen COM-Fehler auslösen.
+        if (owner->property("failNextWrite").toBool()) {
+            owner->setProperty("failNextWrite", false);
+            throw winrt::hresult_error(E_FAIL);
+        }
+#endif
         const auto display = controls.DisplayUpdater();
         if (state.title.isEmpty() && state.station.isEmpty()) {
             display.ClearAll();
@@ -147,15 +162,24 @@ private:
         controls.IsEnabled(state.canPlay || state.canPause || state.canStop);
     }
 
+    void retryBinding() {
+        unbind();
+        // Auch ohne WinIdChange den letzten Status erneut übertragen.
+        if (window && !retry.isActive()) {
+            retry.start(retryDelay);
+            retryDelay = qMin(30000, retryDelay * 2);
+        }
+    }
+
     void unbind() {
         if (!controls) return;
-        if (token.value) controls.ButtonPressed(token);
-        token = {};
         try {
+            if (token.value) controls.ButtonPressed(token);
             controls.PlaybackStatus(MediaPlaybackStatus::Closed);
             controls.IsEnabled(false);
         } catch (const winrt::hresult_error &) {
         }
+        token = {};
         controls = nullptr;
         boundWindow = nullptr;
     }
@@ -164,6 +188,8 @@ private:
     QPointer<QWidget> window;
     ButtonHandler handler;
     std::shared_ptr<Dispatch> dispatch;
+    QTimer retry;
+    int retryDelay = 1000;
     bool apartment = false;
     HWND boundWindow = nullptr;
     SystemMediaTransportControls controls{nullptr};

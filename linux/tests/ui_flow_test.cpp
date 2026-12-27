@@ -781,6 +781,19 @@ class UIFlowTest final : public QObject {
                   auto *pages = dialog->findChild<QTabWidget *>();
                   QVERIFY(pages);
                   pages->setCurrentIndex(1);
+                  auto *form = qobject_cast<QFormLayout *>(pages->currentWidget()->layout());
+                  QVERIFY(form);
+                  QCOMPARE(form->rowCount(), 5);
+                  for (int i = 0; i < 5; ++i) {
+                      auto *slot = window.findChild<QAction *>(QString("stationQuickSlot%1").arg(i + 1));
+                      auto *caption = qobject_cast<QLabel *>(form->itemAt(i, QFormLayout::LabelRole)->widget());
+                      QVERIFY(slot && caption);
+                      const auto expected = slot->shortcut().toString(QKeySequence::NativeText);
+                      QCOMPARE(caption->text(), expected);
+                      auto *accessible = QAccessible::queryAccessibleInterface(caption);
+                      QVERIFY(accessible);
+                      QCOMPARE(accessible->text(QAccessible::Name), expected);
+                  }
                   capture(dialog, "settings-quickslots");
                   pages->setCurrentIndex(2);
                   auto *preamp = dialog->findChild<QDoubleSpinBox *>("equalizerPreamp");
