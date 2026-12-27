@@ -32,7 +32,7 @@ inline bool unlinkPrevious(HANDLE file) {
 // bleibt bei jedem Prozessabbruch zwischen den beiden Umbenennungen lesbar.
 inline bool replaceDocument(const Directory &directory, std::wstring_view name, std::wstring_view backup,
                             std::wstring_view temporary, DocumentState &document,
-                            const char *bytes, size_t length) {
+                            const char *bytes, size_t length, bool discardPrevious = false) {
     auto staging = directory.openFile(temporary, GENERIC_READ | GENERIC_WRITE | DELETE, 0, CREATE_NEW);
     if (!staging)
         return false;
@@ -47,7 +47,8 @@ inline bool replaceDocument(const Directory &directory, std::wstring_view name, 
         return abandon();
 
     Handle old;
-    if (document.current) {
+    const bool hadCurrent = bool(document.current);
+    if (hadCurrent) {
         DWORD error = ERROR_SUCCESS;
         old = Detail::openForRotation(directory, name, error);
         if (!(stamp(old.get()) == document.current))
@@ -63,14 +64,36 @@ inline bool replaceDocument(const Directory &directory, std::wstring_view name, 
             return abandon();
         document.previous = stamp(old.get());
         document.current = {};
+    } else if (discardPrevious) {
+        // Nach einer Wiederherstellung kann der Vorgänger die einzige Kopie sein.
+        // Einen beim Laden unbekannten oder inzwischen ausgetauschten Bestand schützen.
+        DWORD error = ERROR_SUCCESS;
+        old = Detail::openForRotation(directory, backup, error);
+        if (old ? !(stamp(old.get()) == document.previous) : document.previous || !absent(error))
+            return abandon();
     }
 
-    if (!publish(staging.get(), directory, name)) {
-        if (old && publish(old.get(), directory, name)) {
+    const auto rollback = [&] {
+        if (hadCurrent && publish(old.get(), directory, name)) {
             document.current = stamp(old.get());
             document.previous = {};
         }
-        return abandon();
+        return false;
+    };
+    if (!publish(staging.get(), directory, name)) {
+        abandon();
+        return rollback();
+    }
+    if (discardPrevious && old) {
+        // Erst nach der Veröffentlichung löschen. Beide Dateien sind bis dahin
+        // über ihre geprüften Handles gegen fremde Änderungen geschützt.
+        if (!Detail::unlinkPrevious(old.get())) {
+            abandon();
+            staging.reset();
+            return rollback();
+        }
+        old.reset();
+        document.previous = {};
     }
     staging.reset();
     const auto published = directory.openRead(name);

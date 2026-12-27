@@ -251,13 +251,14 @@ class LibraryStore::Impl {
         return readFile(path(name), limit);
 #endif
     }
-    bool write(const QString &name, const QByteArray &bytes) {
+    bool write(const QString &name, const QByteArray &bytes, bool discardPrevious = false) {
 #ifdef Q_OS_WIN
         auto &document = documents[name];
         const auto temporary = (".mucke-" + name + '-' + newID() + ".tmp").toStdWString();
         return Ntfs::replaceDocument(directory, name.toStdWString(), previousName(name), temporary,
-                                     document, bytes.constData(), size_t(bytes.size()));
+                                     document, bytes.constData(), size_t(bytes.size()), discardPrevious);
 #else
+        Q_UNUSED(discardPrevious);
         return saveFile(path(name), bytes);
 #endif
     }
@@ -290,7 +291,9 @@ class LibraryStore::Impl {
             return fail(QObject::tr("The library could not be saved: %1").arg(QString::fromUtf8(e.what())));
         }
     }
-    bool writeHistory(const QVector<Track> &next, const QString &addedID = {}) {
+    enum class HistoryWrite { Update, Clear };
+    bool writeHistory(const QVector<Track> &next, const QString &addedID = {},
+                      HistoryWrite operation = HistoryWrite::Update) {
         if (!historyWritable)
             return fail(QObject::tr("Listening history is read-only."));
         try {
@@ -302,7 +305,8 @@ class LibraryStore::Impl {
                 a.push_back(historyJson(t));
             auto b = bytes(a);
             require(b.size() <= historyByteLimit, "Listening history exceeds the 64 MiB limit.");
-            require(write("history.json", b), "Listening history could not be saved.");
+            require(write("history.json", b, operation == HistoryWrite::Clear),
+                    "Listening history could not be saved.");
             history = next;
             historyBytes = b;
             emit q->historyChanged(addedID);
@@ -623,7 +627,7 @@ bool LibraryStore::removeBookmark(QString id) {
     emit bookmarksChanged();
     return true;
 }
-bool LibraryStore::clearHistory() { return d->writeHistory({}); }
+bool LibraryStore::clearHistory() { return d->writeHistory({}, {}, Impl::HistoryWrite::Clear); }
 void LibraryStore::receiveTrack(Track t) {
     if (t.raw.trimmed().isEmpty() && !t.placeholder)
         return;

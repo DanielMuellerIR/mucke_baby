@@ -276,6 +276,79 @@ int main(int argc, char **argv) {
             check(!store.saveSettings({{"recordingEnabled", "yes"}}), "recording preference type guarded");
         }
 #ifdef Q_OS_WIN
+        for (const bool damaged : {false, true}) {
+            const auto dir = tmp.filePath(damaged ? "broken-cleared-history" : "missing-cleared-history");
+            const auto current = dir + "/history.json";
+            const auto previous = dir + "/.mucke-history.json.previous";
+            {
+                LibraryStore writer(dir);
+                check(writer.load(), "load history fixture");
+                writer.receiveTrack(t);
+                writer.endReception(QDateTime::currentDateTimeUtc());
+                check(writer.history().size() == 1 && QFile::exists(previous), "seed both history generations");
+                check(writer.clearHistory(), "clear history and recovery copy");
+            }
+            if (!damaged) {
+                auto directory = Ntfs::Directory::open(dir.toStdWString());
+                auto locked = directory.openFile(L"history.json", GENERIC_READ, 0, OPEN_EXISTING);
+                LibraryStore blocked(dir);
+                check(bool(locked) && !blocked.load() && blocked.history().isEmpty() && !blocked.clearHistory(),
+                      "locked file on restart cannot restore tracks or be overwritten");
+            }
+            if (damaged) write(current, "{");
+            else check(QFile::remove(current), "remove cleared history");
+            LibraryStore recovered(dir);
+            check(recovered.load() && recovered.history().isEmpty(), "cleared tracks must not return on restart");
+            check(!QFile::exists(previous), "clear removes the recovery copy");
+            recovered.receiveTrack(t);
+            check(recovered.history().size() == 1, "new history remains writable");
+        }
+        for (const bool lockPrevious : {false, true}) {
+            const auto dir = tmp.filePath(lockPrevious ? "locked-history-backup" : "locked-history");
+            const auto current = dir + "/history.json";
+            const auto previous = dir + "/.mucke-history.json.previous";
+            LibraryStore writer(dir);
+            check(writer.load(), "load history before locking");
+            writer.receiveTrack(t);
+            writer.endReception(QDateTime::currentDateTimeUtc());
+            const auto original = read(current);
+            const auto backup = read(previous);
+            auto directory = Ntfs::Directory::open(dir.toStdWString());
+            auto locked = directory.openFile(lockPrevious ? L".mucke-history.json.previous" : L"history.json",
+                                             GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+            check(bool(locked) && !writer.clearHistory() && writer.history().size() == 1,
+                  "locked history generation prevents clear");
+            locked.reset();
+            check(read(current) == original && read(previous) == backup, "failed clear preserves both generations");
+            check(writer.clearHistory() && !QFile::exists(previous), "retry after unlock clears both generations");
+        }
+        {
+            const auto dir = tmp.filePath("recovered-history");
+            const auto previous = dir + "/.mucke-history.json.previous";
+            {
+                LibraryStore writer(dir);
+                check(writer.load(), "create history for recovery");
+                writer.receiveTrack(t);
+                writer.endReception(QDateTime::currentDateTimeUtc());
+            }
+            check(QFile::remove(previous) && QFile::rename(dir + "/history.json", previous),
+                  "leave only a complete backup");
+            const auto original = read(previous);
+            const auto nativePrevious = previous.toStdWString();
+            check(SetFileAttributesW(nativePrevious.c_str(), FILE_ATTRIBUTE_READONLY), "protect only recovery copy");
+            LibraryStore reader(dir);
+            check(reader.load() && reader.history().size() == 1, "load history from previous generation");
+            check(!reader.clearHistory() && !QFile::exists(dir + "/history.json") && read(previous) == original,
+                  "failed removal must not hide a read-only recovery copy behind an empty history");
+            check(SetFileAttributesW(nativePrevious.c_str(), FILE_ATTRIBUTE_NORMAL) && reader.load(),
+                  "reload after removing write protection");
+            check(QFile::rename(previous, previous + ".saved"), "move original recovery copy aside");
+            write(previous, original);
+            check(!reader.clearHistory() && read(previous) == original && reader.history().size() == 1,
+                  "do not delete a replacement with identical bytes");
+            check(reader.load() && reader.clearHistory() && !QFile::exists(previous),
+                  "clear recovered history without current file after reload");
+        }
         {
             const auto dir = tmp.filePath("newer-backup");
             check(QDir().mkpath(dir), "create downgrade fixture");
