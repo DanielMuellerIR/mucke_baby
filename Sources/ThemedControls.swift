@@ -160,8 +160,9 @@ private struct KnobTicks: Shape {
         for i in 0..<count {
             let frac = count > 1 ? Double(i) / Double(count - 1) : 0
             let a = Angle(degrees: startAngle + frac * range).radians
-            path.move(to: CGPoint(x: cx + cos(a) * rIn,  y: cy + sin(a) * rIn))
-            path.addLine(to: CGPoint(x: cx + cos(a) * rOut, y: cy + sin(a) * rOut))
+            let ca: Double = cos(a), sa: Double = sin(a)
+            path.move(to: CGPoint(x: cx + CGFloat(ca) * rIn, y: cy + CGFloat(sa) * rIn))
+            path.addLine(to: CGPoint(x: cx + CGFloat(ca) * rOut, y: cy + CGFloat(sa) * rOut))
         }
         return path
     }

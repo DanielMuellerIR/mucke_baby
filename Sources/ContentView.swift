@@ -36,7 +36,8 @@ struct ContentView: View {
     @EnvironmentObject private var visualizerWindow: PlayerWindowState
     @StateObject private var mainWindow = PlayerWindowState()
 
-    var body: some View {
+    // Getrennte View-Ausdrücke begrenzen die Typinferenz der Modifier-Kette.
+    private var windowContent: some View {
         VStack(spacing: 0) {
             // Die gemeinsame Kopfleiste ersetzt die native Toolbar mit ihren Glas-Kapseln.
             PlayerHeader(
@@ -73,7 +74,10 @@ struct ContentView: View {
         // Mindestbreite: so breit, dass die Kopfleiste (Titel + Controls) nicht clippt, aber
         // klein genug, dass der Mittelbereich (Stage, Schwelle 780) beim Schmalziehen ausblendet.
         .frame(minWidth: 620, minHeight: 420)
-        // Gemeinsame Modifier
+    }
+
+    private var observedWindow: some View {
+        windowContent
         .onAppear { player.setVolume(Float(volume)) }
         .onChange(of: volume) { _, value in player.setVolume(Float(value)) }
         .task {
@@ -103,6 +107,10 @@ struct ContentView: View {
         .onChange(of: player.currentStation?.id) { _, id in
             if let id { startup.rememberStation(id) }
         }
+    }
+
+    private var windowWithStationSheets: some View {
+        observedWindow
         .sheet(isPresented: $showingAdd) { StationEditView(station: nil) }
         .sheet(item: $editStation) { st in StationEditView(station: st) }
         .sheet(isPresented: $showingPrefs) { PreferencesView() }
@@ -120,6 +128,10 @@ struct ContentView: View {
                     .onChange(of: geometry.size.height) { _, height in sheetHeight = height - 32 }
             }
         }
+    }
+
+    var body: some View {
+        windowWithStationSheets
         .sheet(isPresented: $showingSearch) { StationBrowserView(availableWidth: browserWidth) }
         .sheet(isPresented: $showingGenres) { GenreListsView() }
         .sheet(isPresented: $showingBookmarks) { BookmarkLibrary(onClose: { showingBookmarks = false }) }
