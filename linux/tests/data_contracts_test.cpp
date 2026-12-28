@@ -303,6 +303,43 @@ int main(int argc, char **argv) {
             recovered.receiveTrack(t);
             check(recovered.history().size() == 1, "new history remains writable");
         }
+        {
+            const auto dir = tmp.filePath("short-first-track");
+            {
+                LibraryStore writer(dir);
+                check(writer.load(), "load empty history");
+                auto shortTrack = t;
+                shortTrack.receivedAt = QDateTime::currentDateTimeUtc().addSecs(-30);
+                writer.receiveTrack(shortTrack);
+                writer.endReception(shortTrack.receivedAt.addSecs(1));
+                check(writer.history().isEmpty() && writer.canClearHistory(), "short first track leaves a clearable backup");
+                check(writer.clearHistory() && !writer.canClearHistory(), "clear also removes the short track from backup");
+            }
+            check(QFile::remove(dir + "/history.json"), "remove empty history to exercise recovery");
+            LibraryStore recovered(dir);
+            check(recovered.load() && recovered.history().isEmpty(), "short first track does not return on recovery");
+        }
+        {
+            const auto dir = tmp.filePath("failed-history-cleanup");
+            const auto current = dir + "/history.json";
+            const auto previous = dir + "/.mucke-history.json.previous";
+            {
+                LibraryStore writer(dir);
+                check(writer.load(), "load history for cleanup failure");
+                writer.receiveTrack(t);
+                writer.endReception(QDateTime::currentDateTimeUtc());
+            }
+            const auto nativeCurrent = current.toStdWString();
+            check(SetFileAttributesW(nativeCurrent.c_str(), FILE_ATTRIBUTE_READONLY), "make current generation impossible to delete");
+            LibraryStore writer(dir);
+            check(writer.load(), "load both original generations");
+            const auto original = read(current);
+            const auto backup = read(previous);
+            check(!writer.clearHistory(), "clear fails when former current generation cannot be deleted");
+            check(read(current) == original && read(previous) == backup, "both history generations are restored after failure");
+            check(SetFileAttributesW(nativeCurrent.c_str(), FILE_ATTRIBUTE_NORMAL), "restore fixture attributes");
+            check(writer.load() && writer.clearHistory(), "clear works after removing the obstacle");
+        }
         for (const bool lockPrevious : {false, true}) {
             const auto dir = tmp.filePath(lockPrevious ? "locked-history-backup" : "locked-history");
             const auto current = dir + "/history.json";

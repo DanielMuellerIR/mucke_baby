@@ -38,12 +38,12 @@ public:
     HANDLE get() const { return value; }
 };
 
-fs::path installRoot() {
+fs::path modulePath() {
     std::wstring name(32768, L'\0');
     const DWORD length = GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size()));
     if (length == 0 || length >= name.size()) return {};
     name.resize(length);
-    return fs::path(name).parent_path();
+    return fs::path(name);
 }
 
 fs::path executable(const fs::path &root, const std::string &version) {
@@ -98,56 +98,93 @@ bool writeState(const fs::path &root, const InstallState &state) {
                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
 }
 
-bool stageVersion(const fs::path &root, const std::string &version) {
-    const Handle lock(lockState(root));
-    if (!lock || !haveExecutable(root, version)) return false;
-    auto state = readState(root);
-    return state && stage(*state, version) && writeState(root, *state);
+std::string latestPackage(const InstallState &state) {
+    if (!state.pending.empty()) return state.pending;
+    if (!state.trial.empty()) return state.trial;
+    return state.active;
 }
 
-// Das Setup startet diese Kopie aus dem frisch angelegten Versionsordner.
-// Kein Warten unter der Zustandssperre: Der laufende Starter braucht sie
-// selbst noch, um einen Teststart abzuschließen.
+// Der Aufrufer hält die Zustandssperre und hat den Kandidaten erneut geprüft.
+bool replaceLauncher(const fs::path &root, const std::string &version) {
+    if (!haveExecutable(root, version)) return false;
+    const auto package = root / L"versions" / version;
+    const auto installed = root / L"MuckeBabyLauncher.exe";
+    const auto candidate = package / (L"MuckeBabyLauncher-" + std::to_wstring(GetCurrentProcessId()) + L".new");
+    if (!CopyFileW((package / L"MuckeLauncherUpdate.exe").c_str(), candidate.c_str(), TRUE)) return false;
+    if (MoveFileExW(candidate.c_str(), installed.c_str(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    DeleteFileW(candidate.c_str());
+    return false;
+}
+
+HANDLE start(const fs::path &, const std::vector<std::wstring> &, HANDLE, HANDLE);
+
+bool stageVersion(const fs::path &root, const std::string &version, bool updateLauncher) {
+    const Handle lock(lockState(root));
+    if (!lock || !haveExecutable(root, version)) return false;
+    const auto previous = readState(root);
+    if (!previous) return false;
+    auto state = *previous;
+    if (!stage(state, version) || !writeState(root, state)) return false;
+    if (!updateLauncher || replaceLauncher(root, version)) return true;
+
+    const auto program = root / L"versions" / version / L"MuckeLauncherUpdate.exe";
+    const Handle helper(start(program, {L"--finish-launcher"}, nullptr, nullptr));
+    if (helper) return true;
+    writeState(root, *previous);
+    return false;
+}
+
+// Der laufende Starter braucht die Sperre selbst, um seinen Teststart abzuschließen.
 bool finishLauncher(const fs::path &package) {
     const auto versions = package.parent_path();
     if (versions.filename() != L"versions") return false;
     const auto root = versions.parent_path();
     const auto folder = package.filename().wstring();
-    if (folder.find_first_not_of(L"0123456789.-retry") != folder.npos) return false;
-    std::string version;
-    for (const auto character : folder) version.push_back(static_cast<char>(character));
-    if (directoryVersion(version).empty()) return false;
-    const auto installed = root / L"MuckeBabyLauncher.exe";
-    // Die erste Setup-Kopie kann kurzfristig noch von einem Scanner belegt sein.
-    const auto candidate = package / (L"MuckeBabyLauncher-" + std::to_wstring(GetCurrentProcessId()) + L".new");
     for (int attempt = 0; attempt < 4; ++attempt) {
-        waitForLauncher(root, false);
+        if (!waitForLauncher(root, false, INFINITE)) return false;
         if (attempt) Sleep(100);
         const Handle lock(lockState(root));
         if (!lock) return false;
         const auto state = readState(root);
         if (!state) return false;
-        const auto &latest = !state->pending.empty() ? state->pending
-            : !state->trial.empty() ? state->trial : state->active;
-        if (latest != version || !haveExecutable(root, version)) return false;
-        if (!CopyFileW((package / L"MuckeLauncherUpdate.exe").c_str(), candidate.c_str(), TRUE)) return false;
-        if (MoveFileExW(candidate.c_str(), installed.c_str(),
-                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
-        if (!DeleteFileW(candidate.c_str())) return false;
+        const auto version = latestPackage(*state);
+        if (folder != std::wstring(version.begin(), version.end())) return false;
+        if (replaceLauncher(root, version)) return true;
     }
     return false;
+}
+
+bool refreshLauncher(const fs::path &root) {
+    const Handle lock(lockState(root));
+    if (!lock) return false;
+    const auto state = readState(root);
+    if (!state) return false;
+    const auto version = latestPackage(*state);
+    return !version.empty() && replaceLauncher(root, version);
+}
+
+bool pathOption(std::wstring_view option) {
+    return option == L"--data-dir" || option == L"--recordings-dir" || option == L"--cache-dir"
+        || option == L"--state-file" || option == L"--event-log" || option == L"--screenshots";
+}
+
+bool valueOption(std::wstring_view option) {
+    return pathOption(option) || option == L"--play" || option == L"--volume"
+        || option == L"--recording" || option == L"--quit-after";
 }
 
 // DLLs und Plugins weiterhin aus dem Paket laden. Vom Benutzer übergebene
 // Pfade beziehen sich dagegen auf das ursprüngliche Arbeitsverzeichnis.
 bool resolvePaths(std::vector<std::wstring> &arguments) {
     for (size_t i = 0; i < arguments.size(); ++i) {
-        auto &arg = arguments[i];
+        const auto &arg = arguments[i];
+        if (arg == L"--") break;
         const auto separator = arg.find(L'=');
         const auto option = arg.substr(0, separator);
-        if (option != L"--data-dir" && option != L"--recordings-dir" && option != L"--cache-dir"
-            && option != L"--state-file" && option != L"--event-log" && option != L"--screenshots") continue;
+        if (!valueOption(option)) continue;
         if (separator == arg.npos && ++i == arguments.size()) return false;
+        if (!pathOption(option)) continue;
         const auto value = separator == arg.npos ? arguments[i] : arg.substr(separator + 1);
         std::wstring path(32768, L'\0');
         const auto length = GetFullPathNameW(value.c_str(), static_cast<DWORD>(path.size()), path.data(), nullptr);
@@ -161,10 +198,13 @@ bool resolvePaths(std::vector<std::wstring> &arguments) {
 bool controlOnly(const std::vector<std::wstring> &arguments) {
     if (arguments.empty()) return false;
     if (arguments.front().empty() || arguments.front().front() != L'-') return true;
-    for (const auto &arg : arguments) {
+    for (size_t i = 0; i < arguments.size(); ++i) {
+        const auto &arg = arguments[i];
+        if (arg == L"--") break;
         if (arg == L"--version" || arg == L"-v" || arg == L"--help" || arg == L"--help-all" ||
             arg == L"-h" || arg == L"--status" || arg == L"--stop" || arg == L"--pause" ||
             arg == L"--screenshots" || arg.rfind(L"--screenshots=", 0) == 0) return true;
+        if (valueOption(arg)) ++i;
     }
     return false;
 }
@@ -360,7 +400,8 @@ int launch(const fs::path &root, const std::vector<std::wstring> &arguments) {
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
-    const auto root = installRoot();
+    const auto program = modulePath();
+    const auto root = program.parent_path();
     if (root.empty()) return 1;
     int count = 0;
     auto **raw = CommandLineToArgvW(GetCommandLineW(), &count);
@@ -369,7 +410,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     LocalFree(raw);
     if (arguments.size() == 1 && arguments.front() == L"--finish-launcher")
         return finishLauncher(root) ? 0 : 1;
-    if (!arguments.empty() && (arguments.front() == L"--stage" || arguments.front() == L"--can-stage")) {
+    if (!arguments.empty() && (arguments.front() == L"--stage" || arguments.front() == L"--stage-and-refresh"
+                               || arguments.front() == L"--can-stage")) {
         if ((arguments.size() != 2 && arguments.size() != 3)
             || arguments[1].find_first_not_of(L"0123456789.-retry") != std::wstring::npos) return 1;
         std::string directory;
@@ -381,8 +423,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             const auto state = readState(target);
             return state && canStage(*state, directory) ? 0 : 1;
         }
-        return stageVersion(target, directory) ? 0 : 1;
+        return stageVersion(target, directory, arguments.front() == L"--stage-and-refresh") ? 0 : 1;
     }
+    if (arguments == std::vector<std::wstring>{L"--refresh-launcher"}
+        && program.filename() == L"MuckePackageMaintenance.exe")
+        return refreshLauncher(root) ? 0 : 1;
+    if (program.filename() == L"MuckePackageMaintenance.exe" && arguments.size() == 1) {
+        // Das Deinstallationsprogramm hält beide Sperren vor dem Warten und Löschen.
+        if (arguments.front() == L"--wait-for-launchers")
+            return waitForLauncher(root, true, 5000) && waitForLauncher(root, false, 5000) ? 0 : 1;
+        if (arguments.front() == L"--remove-packages") {
+            removePackages(root);
+            return 0;
+        }
+    }
+    if (!arguments.empty() && (arguments.front().empty() || arguments.front().front() != L'-'))
+        return launch(root, arguments);
     if (!resolvePaths(arguments)) return 2;
     return launch(root, arguments);
 }

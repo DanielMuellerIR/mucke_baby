@@ -8,9 +8,11 @@
 namespace Mucke::WindowsInstall {
 // Nur Prozesse dieser Installation abwarten. Der Prozesshandle bleibt auch
 // dann eindeutig, wenn Windows die Prozessnummer inzwischen neu vergeben hat.
-inline void waitForLauncher(const std::filesystem::path &root, bool helper) {
+inline bool waitForLauncher(const std::filesystem::path &root, bool helper, DWORD timeout) {
     const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) return;
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    const auto start = GetTickCount64();
+    bool finished = true;
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
     const auto name = helper ? L"MuckeLauncherUpdate.exe" : L"MuckeBabyLauncher.exe";
@@ -25,11 +27,17 @@ inline void waitForLauncher(const std::filesystem::path &root, bool helper) {
             const auto directory = std::filesystem::path(image).parent_path();
             const auto expected = helper ? root / L"versions" : root;
             const auto actual = helper ? directory.parent_path() : directory;
-            if (_wcsicmp(actual.c_str(), expected.c_str()) == 0)
-                WaitForSingleObject(process, helper ? 5000 : INFINITE);
+            if (_wcsicmp(actual.c_str(), expected.c_str()) == 0) {
+                const auto elapsed = GetTickCount64() - start;
+                const auto remaining = timeout == INFINITE ? INFINITE
+                    : elapsed < timeout ? timeout - static_cast<DWORD>(elapsed) : 0;
+                finished = WaitForSingleObject(process, remaining) == WAIT_OBJECT_0;
+            }
         }
         CloseHandle(process);
+        if (!finished) break;
     }
     CloseHandle(snapshot);
+    return finished;
 }
 } // namespace Mucke::WindowsInstall

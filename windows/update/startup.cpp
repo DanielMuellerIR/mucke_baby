@@ -49,7 +49,7 @@ DWORD parentProcessId() {
 }
 
 bool startProcess(const fs::path &program, const std::vector<std::wstring> &arguments,
-                  HANDLE *inherited = nullptr, size_t count = 0) {
+                  HANDLE *inherited = nullptr, size_t count = 0, bool wait = false) {
     auto command = WindowsInstall::quoteArgument(program.native());
     for (const auto &argument : arguments) command += L' ' + WindowsInstall::quoteArgument(argument);
 
@@ -77,8 +77,11 @@ bool startProcess(const fs::path &program, const std::vector<std::wstring> &argu
     if (inherited) DeleteProcThreadAttributeList(startup.lpAttributeList);
     if (!created) return false;
     CloseHandle(process.hThread);
-    CloseHandle(process.hProcess);
-    return true;
+    const Handle child(process.hProcess, CloseHandle);
+    if (!wait) return true;
+    DWORD code = 1;
+    return WaitForSingleObject(child.get(), 5000) == WAIT_OBJECT_0
+        && GetExitCodeProcess(child.get(), &code) && code == 0;
 }
 
 HANDLE argumentHandle(const std::wstring &argument) {
@@ -147,7 +150,11 @@ int runWindowsUpdateRestart(const std::vector<std::wstring> &arguments) {
     HANDLE signals[]{app.get(), parent.get()};
     if (WaitForMultipleObjects(2, signals, TRUE, INFINITE) != WAIT_OBJECT_0) return 1;
     // Der vom Setup gestartete Helfer wartet auf denselben alten Starter.
-    WindowsInstall::waitForLauncher(launcher.parent_path(), true);
+    const auto root = launcher.parent_path();
+    if (!WindowsInstall::waitForLauncher(root, true, 5000)) return 1;
+    // Das Ende des Helfers allein bestätigt keinen erfolgreichen Tausch.
+    const auto maintenance = root / L"MuckePackageMaintenance.exe";
+    if (!startProcess(maintenance, {L"--refresh-launcher"}, nullptr, 0, true)) return 1;
     return startProcess(launcher, std::vector<std::wstring>(arguments.begin() + 2, arguments.end())) ? 0 : 1;
 }
 

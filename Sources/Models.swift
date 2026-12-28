@@ -61,7 +61,7 @@ struct SeedStation: Decodable {
 
 // App-Version an einer Stelle. Wird auch in der Info.plist gespiegelt.
 enum AppInfo {
-    static let version = "1.10.27"
+    static let version = "1.10.28"
     static let streamUserAgent = "MuckeBaby/\(version)"
 }
 

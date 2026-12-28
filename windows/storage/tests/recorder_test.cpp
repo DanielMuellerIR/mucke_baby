@@ -131,21 +131,21 @@ bool lockedAudio(const QString &path) {
     Generations generations;
     if (!createGenerations(path, generations)) return false;
     const auto before = readFile(generations.current);
-    {
-        const auto directory = Directory::open(path.toStdWString());
-        const auto writer = directory.openFile(QFileInfo(generations.secondFile).fileName().toStdWString(),
-                                               GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING);
-        if (!check(bool(writer), "hold recording for writing")) return false;
-        Recorder blocked(path);
-        blocked.initialize();
-        if (!check(!record(blocked, "blocked") && readFile(generations.current) == before
-                       && readFile(generations.previous) == generations.older,
-                   "a sharing violation preserves both index generations")) return false;
-    }
-    Recorder recovered(path);
-    recovered.initialize();
-    return check(recovered.list().size() == 2 && sameAudio(recovered, generations.secondID, audio)
-                     && record(recovered, "after-unlock"), "reopen after unlocking without losing metadata");
+    const auto directory = Directory::open(path.toStdWString());
+    auto writer = directory.openFile(QFileInfo(generations.secondFile).fileName().toStdWString(),
+                                     GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING);
+    if (!check(bool(writer), "hold recording for writing")) return false;
+    Recorder recorder(path);
+    recorder.initialize();
+    if (!check(recorder.list().size() == 1 && sameAudio(recorder, generations.firstID, audio),
+               "checked recordings stay readable while another recording is locked")) return false;
+    if (!check(!record(recorder, "blocked") && !recorder.remove(generations.firstID)
+                   && readFile(generations.current) == before && readFile(generations.previous) == generations.older,
+               "a sharing violation preserves both index generations")) return false;
+    writer.reset();
+    recorder.checkDisk();
+    return check(recorder.list().size() == 2 && sameAudio(recorder, generations.secondID, audio)
+                     && record(recorder, "after-unlock"), "same recorder recovers after unlock without losing metadata");
 }
 
 bool damagedPrevious(const QString &path) {

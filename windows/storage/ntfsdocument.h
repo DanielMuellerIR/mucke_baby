@@ -20,11 +20,12 @@ inline Handle openForRotation(const Directory &directory, std::wstring_view name
     }
 }
 
-inline bool unlinkPrevious(HANDLE file) {
-    // Beim Schließen dieses Handles wird der Name frei. Offene Leser können
-    // ihre alte Datei bis zum Schließen ihres eigenen Handles weiter lesen.
-    FILE_DISPOSITION_INFO_EX info{FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS};
-    return regular(file) && SetFileInformationByHandle(file, FileDispositionInfoEx, &info, sizeof(info));
+inline bool markPrevious(HANDLE file, bool erase) {
+    // Beim Schließen des markierten Handles wird der Name frei. Offene
+    // Leser behalten ihren Zugriff auf die Bytes der bisherigen Generation.
+    FILE_DISPOSITION_INFO_EX info{FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+        | (erase ? FILE_DISPOSITION_FLAG_DELETE : FILE_DISPOSITION_FLAG_DO_NOT_DELETE)};
+    return SetFileInformationByHandle(file, FileDispositionInfoEx, &info, sizeof(info));
 }
 } // namespace Detail
 
@@ -46,52 +47,60 @@ inline bool replaceDocument(const Directory &directory, std::wstring_view name, 
     if (!staged)
         return abandon();
 
-    Handle old;
+    Handle old, previous;
     const bool hadCurrent = bool(document.current);
-    if (hadCurrent) {
-        DWORD error = ERROR_SUCCESS;
-        old = Detail::openForRotation(directory, name, error);
-        if (!(stamp(old.get()) == document.current))
-            return abandon();
-        if (document.previous) {
-            auto previous = Detail::openForRotation(directory, backup, error);
-            if (previous ? !(stamp(previous.get()) == document.previous) || !Detail::unlinkPrevious(previous.get())
-                         : !absent(error))
-                return abandon();
-            document.previous = {};
-        }
-        if (!publish(old.get(), directory, backup))
-            return abandon();
-        document.previous = stamp(old.get());
-        document.current = {};
-    } else if (discardPrevious) {
-        // Nach einer Wiederherstellung kann der Vorgänger die einzige Kopie sein.
-        // Einen beim Laden unbekannten oder inzwischen ausgetauschten Bestand schützen.
-        DWORD error = ERROR_SUCCESS;
-        old = Detail::openForRotation(directory, backup, error);
-        if (old ? !(stamp(old.get()) == document.previous) : document.previous || !absent(error))
-            return abandon();
-    }
-
+    const auto reserved = std::wstring(temporary) + L".previous";
+    bool previousMoved = false, currentMoved = false;
     const auto rollback = [&] {
-        if (hadCurrent && publish(old.get(), directory, name)) {
+        abandon();
+        staging.reset();
+        if (currentMoved && publish(old.get(), directory, name)) {
             document.current = stamp(old.get());
             document.previous = {};
         }
+        if (previousMoved && publish(previous.get(), directory, backup))
+            document.previous = stamp(previous.get());
         return false;
     };
-    if (!publish(staging.get(), directory, name)) {
-        abandon();
+
+    if (hadCurrent || discardPrevious) {
+        DWORD error = ERROR_SUCCESS;
+        previous = Detail::openForRotation(directory, backup, error);
+        // Bei einer normalen Rotation darf ein entfernter Vorgänger fehlen.
+        if (previous ? !(stamp(previous.get()) == document.previous)
+                     : !absent(error) || (!hadCurrent && document.previous))
+            return abandon();
+        if (hadCurrent) {
+            old = Detail::openForRotation(directory, name, error);
+            if (!(stamp(old.get()) == document.current))
+                return abandon();
+            // Der belegte Sicherungsname muss frei werden. Den vorherigen
+            // Inhalt bis zum Abschluss unter dem reservierten Namen halten.
+            if (previous) {
+                if (!publish(previous.get(), directory, reserved))
+                    return abandon();
+                previousMoved = true;
+                document.previous = {};
+            }
+            if (!publish(old.get(), directory, backup))
+                return rollback();
+            currentMoved = true;
+            document.previous = stamp(old.get());
+            document.current = {};
+        }
+    }
+
+    if (!publish(staging.get(), directory, name))
+        return rollback();
+    if (previous && !Detail::markPrevious(previous.get(), true))
+        return rollback();
+    if (discardPrevious && old && !Detail::markPrevious(old.get(), true)) {
+        if (previous)
+            Detail::markPrevious(previous.get(), false);
         return rollback();
     }
-    if (discardPrevious && old) {
-        // Erst nach der Veröffentlichung löschen. Beide Dateien sind bis dahin
-        // über ihre geprüften Handles gegen fremde Änderungen geschützt.
-        if (!Detail::unlinkPrevious(old.get())) {
-            abandon();
-            staging.reset();
-            return rollback();
-        }
+    previous.reset();
+    if (discardPrevious) {
         old.reset();
         document.previous = {};
     }

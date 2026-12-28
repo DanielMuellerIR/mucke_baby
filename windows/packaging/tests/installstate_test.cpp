@@ -30,6 +30,15 @@ int main() {
     REQUIRE(finishTrial(state, "1.10.23", false));
     state = reopen(state);
     REQUIRE(state.active.empty() && state.pending == "1.10.23");
+    REQUIRE(!canStage(state, "1.10.23"));
+    REQUIRE(canStage(state, "1.10.23-retry-1"));
+    auto repaired = state;
+    REQUIRE(stage(repaired, "1.10.23-retry-1"));
+    repaired = reopen(repaired);
+    REQUIRE(!canStage(repaired, "1.10.23-retry-2"));
+    REQUIRE(beginTrial(repaired) == "1.10.23-retry-1");
+    REQUIRE(finishTrial(repaired, "1.10.23-retry-1", true));
+    REQUIRE(!canStage(reopen(repaired), "1.10.23-retry-2"));
     REQUIRE(beginTrial(state) == "1.10.23");
     REQUIRE(finishTrial(state, "1.10.23", true));
     state = reopen(state);

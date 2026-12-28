@@ -54,6 +54,7 @@ private:
 #ifdef Q_OS_WIN
     struct Storage;
     std::unique_ptr<Storage> storage;
+    bool retryIndex = false;
 #else
     int rootFD = -1, fileFD = -1;
 #endif

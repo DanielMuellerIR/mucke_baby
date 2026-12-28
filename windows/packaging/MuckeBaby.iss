@@ -39,6 +39,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.22000
 SetupMutex={#InstallName}.Windows.Setup
+; Frühere Protokolle enthalten inzwischen wieder belegbare Paketpfade.
+UninstallLogMode=overwrite
 CloseApplications=no
 RestartApplications=no
 UninstallDisplayIcon={app}\MuckeBabyLauncher.exe
@@ -59,20 +61,18 @@ german.StageFailed=Die neue Version konnte nicht für den nächsten Start vorber
 english.CloseBeforeUninstall=Quit Mucke, Baby! before uninstalling.
 german.CloseBeforeUninstall=Beende Mucke, Baby! vor der Deinstallation.
 
-[Dirs]
-Name: "{code:PackageDirectory}"; Flags: uninsalwaysuninstall
-
 [Files]
 Source: "{#LauncherExe}"; DestName: "MuckeStageCheck.exe"; Flags: dontcopy noencryption
-Source: "{#LauncherExe}"; DestDir: "{app}"; DestName: "MuckeBabyLauncher.exe"; Flags: onlyifdoesntexist
-Source: "{#LauncherExe}"; DestDir: "{code:PackageDirectory}"; DestName: "MuckeLauncherUpdate.exe"; Flags: ignoreversion
-Source: "{#RuntimeDir}\*"; DestDir: "{code:PackageDirectory}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#InventoryFile}"; DestDir: "{app}\versions"; DestName: "{code:InventoryName}"; Flags: onlyifdoesntexist
+Source: "{#LauncherExe}"; DestDir: "{app}"; DestName: "MuckePackageMaintenance.exe"; Flags: ignoreversion
+Source: "{#LauncherExe}"; DestDir: "{code:PackageDirectory}"; DestName: "MuckeLauncherUpdate.exe"; Flags: ignoreversion uninsneveruninstall
+Source: "{#RuntimeDir}\*"; DestDir: "{code:PackageDirectory}"; Flags: ignoreversion recursesubdirs createallsubdirs uninsneveruninstall
+Source: "{#InventoryFile}"; DestDir: "{app}\versions"; DestName: "{code:InventoryName}"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
 Name: "{autoprograms}\{#DisplayName}"; Filename: "{app}\MuckeBabyLauncher.exe"; WorkingDir: "{app}"
 
 [UninstallDelete]
+Type: files; Name: "{app}\MuckeBabyLauncher.exe"
 Type: files; Name: "{app}\mucke-install.state"
 Type: files; Name: "{app}\mucke-install.state.new"
 Type: files; Name: "{app}\mucke-install.lock"
@@ -84,7 +84,7 @@ Type: dirifempty; Name: "{app}"
 var
   StageFailed: Boolean;
   PackageFolder: String;
-  UninstallLease: THandle;
+  UninstallLease, UninstallStateLock: THandle;
 
 function OpenLaunchLease(FileName: String; DesiredAccess, ShareMode: LongWord;
   SecurityAttributes: THandle; CreationDisposition, Flags: LongWord;
@@ -93,8 +93,6 @@ function OpenLaunchLease(FileName: String; DesiredAccess, ShareMode: LongWord;
 function CloseLaunchLease(Handle: THandle): LongInt;
   external 'CloseHandle@kernel32.dll stdcall uninstallonly';
 
-function ReplaceLauncher(Source, Destination: String; Flags: LongWord): LongInt;
-  external 'MoveFileExW@kernel32.dll stdcall setuponly';
 function PathAttributes(FileName: String): LongWord;
   external 'GetFileAttributesW@kernel32.dll stdcall setuponly';
 function CreatePackageFolder(FileName: String; SecurityAttributes: THandle): LongInt;
@@ -119,18 +117,11 @@ var
   Versions, Candidate: String;
   Attributes: LongWord;
 begin
-  Result := CustomMessage('ExistingVersion');
-  if not FileExists(ExpandConstant('{tmp}\MuckeStageCheck.exe')) then
-    ExtractTemporaryFile('MuckeStageCheck.exe');
-  if not Exec(ExpandConstant('{tmp}\MuckeStageCheck.exe'),
-    '--can-stage {#BuildVersion} "' + ExpandConstant('{app}') + '"',
-    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-    Exit;
-  if ResultCode <> 0 then
-    Exit;
   Result := '';
   if PackageFolder <> '' then
     Exit;
+  if not FileExists(ExpandConstant('{tmp}\MuckeStageCheck.exe')) then
+    ExtractTemporaryFile('MuckeStageCheck.exe');
 
   Result := CustomMessage('VersionDirectoryFailed');
   Versions := ExpandConstant('{app}\versions');
@@ -147,6 +138,16 @@ begin
     Candidate := '{#BuildVersion}';
     if Attempt <> 0 then
       Candidate := Candidate + '-retry-' + IntToStr(Attempt);
+    if PathAttributes(Versions + '\' + Candidate) <> $FFFFFFFF then
+      Continue;
+    Result := CustomMessage('ExistingVersion');
+    if not Exec(ExpandConstant('{tmp}\MuckeStageCheck.exe'),
+      '--can-stage ' + Candidate + ' "' + ExpandConstant('{app}') + '"',
+      ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      Exit;
+    if ResultCode <> 0 then
+      Exit;
+    Result := CustomMessage('VersionDirectoryFailed');
     if CreatePackageFolder(Versions + '\' + Candidate, 0) <> 0 then
     begin
       PackageFolder := Candidate;
@@ -161,29 +162,14 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
-  Installed, Candidate: String;
-  Deferred: Boolean;
 begin
   if CurStep <> ssPostInstall then
     Exit;
-  Installed := ExpandConstant('{app}\MuckeBabyLauncher.exe');
-  Candidate := PackageDirectory('') + '\MuckeBabyLauncher.new';
-  { Nur ein unbenutzter Starter kann atomar ersetzt werden. Bei laufender
-    App schreibt der bisherige Starter selbst den kompatiblen Zustand. }
-  Deferred := True;
-  if FileCopy(ExpandConstant('{tmp}\MuckeStageCheck.exe'), Candidate, True) then
-  begin
-    Deferred := ReplaceLauncher(Candidate, Installed, $00000009) = 0;
-    if Deferred then
-      DeleteFile(Candidate);
-  end;
-  StageFailed := not Exec(Installed, '--stage ' + PackageFolder,
-    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  StageFailed := not Exec(ExpandConstant('{tmp}\MuckeStageCheck.exe'),
+    '--stage-and-refresh ' + PackageFolder + ' "' + ExpandConstant('{app}') + '"',
+    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
   if not StageFailed then
     StageFailed := ResultCode <> 0;
-  if Deferred and not StageFailed then
-    StageFailed := not Exec(PackageDirectory('') + '\MuckeLauncherUpdate.exe',
-      '--finish-launcher', PackageDirectory(''), SW_HIDE, ewNoWait, ResultCode);
   if StageFailed then
     SuppressibleMsgBox(CustomMessage('StageFailed'), mbError, MB_OK, IDOK);
 end;
@@ -202,19 +188,48 @@ begin
 end;
 
 function InitializeUninstall: Boolean;
+var
+  Attempt, ResultCode: Integer;
 begin
-  { Die Deinstallation löscht nur protokollierte Paketdateien und diese Zustandsdaten.
-    Die Sperre gilt bis zum Ende. FILE_SHARE_DELETE gestattet das Entfernen der Sperrdatei. }
+  { Die Sperren verhindern Starts und weitere Starterwechsel. FILE_SHARE_DELETE
+    gestattet Inno das Entfernen der Sperrdateien. }
   UninstallLease := OpenLaunchLease(ExpandConstant('{app}\mucke-launch.lock'),
     $C0000000, $00000004, 0, 4, $00200000, 0);
   { CreateFileW meldet einen Fehler mit einheitlich gesetzten unteren 32 Handle-Bits. }
   Result := LongWord(UninstallLease) <> $FFFFFFFF;
+  if Result then
+  begin
+    for Attempt := 0 to 80 do
+    begin
+      UninstallStateLock := OpenLaunchLease(ExpandConstant('{app}\mucke-install.lock'),
+        $C0000000, $00000004, 0, 4, $00200000, 0);
+      if LongWord(UninstallStateLock) <> $FFFFFFFF then
+        Break;
+      Sleep(25);
+    end;
+    Result := LongWord(UninstallStateLock) <> $FFFFFFFF;
+  end;
+  if Result then
+    Result := Exec(ExpandConstant('{app}\MuckePackageMaintenance.exe'),
+      '--wait-for-launchers', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode)
+      and (ResultCode = 0);
   if not Result then
     SuppressibleMsgBox(CustomMessage('CloseBeforeUninstall'), mbError, MB_OK, IDOK);
 end;
 
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+begin
+  if CurUninstallStep = usUninstall then
+    Exec(ExpandConstant('{app}\MuckePackageMaintenance.exe'), '--remove-packages',
+      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 procedure DeinitializeUninstall;
 begin
+  if (UninstallStateLock <> 0) and (LongWord(UninstallStateLock) <> $FFFFFFFF) then
+    CloseLaunchLease(UninstallStateLock);
   if (UninstallLease <> 0) and (LongWord(UninstallLease) <> $FFFFFFFF) then
     CloseLaunchLease(UninstallLease);
 end;

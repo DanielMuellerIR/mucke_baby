@@ -5,6 +5,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+- Windows: Ein fehlgeschlagener Erststart lässt sich mit demselben Setup
+  reparieren. Starterwechsel, Neustart und Deinstallation prüfen den
+  registrierten Paketstand. Eine Deinstallation schützt fremd belegte Pfade.
+- Windows: Vorübergehend gesperrte Aufnahmen werden im selben Programm erneut
+  geprüft. Einzelexporte werden erst nach erfolgreichem Schreiben auf den
+  Datenträger veröffentlicht.
+- Windows: Der Verlauf lässt sich auch bei einer leeren Liste mit verbliebener
+  Sicherung vollständig löschen. Scheitert das Löschen, bleiben beide
+  bisherigen Generationen erhalten.
+
 - Unter Windows und Linux verwenden Schlicht und Danish Geist. Stack nutzt
   Geist für die Oberfläche und behält Serifenschrift für die Titel. Acid Rave
   und Black MIDI verwenden Geist Mono.

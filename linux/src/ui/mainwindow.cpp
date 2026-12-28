@@ -2087,7 +2087,7 @@ class MainWindow::Impl {
                 if (confirm(question))
                     store->clearHistory();
             });
-            clear->setEnabled(!candidates.isEmpty());
+            clear->setEnabled(store->canClearHistory());
             menu.addSeparator();
         }
         if (track.id.isEmpty()) {

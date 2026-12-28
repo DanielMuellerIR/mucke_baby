@@ -11,6 +11,7 @@ struct InstallState {
     std::string active;
     std::string pending;
     std::string trial;
+    bool firstTrialFailed = false;
 };
 
 bool validVersion(std::string_view version);

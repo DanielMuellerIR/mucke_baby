@@ -26,6 +26,7 @@ public:
     bool saveSettings(QJsonObject);
     bool bookmark(Track);
     bool removeBookmark(QString id);
+    bool canClearHistory() const;
     bool clearHistory();
     QJsonObject previewImport(QString path);
     void discardImport(QJsonObject preview);

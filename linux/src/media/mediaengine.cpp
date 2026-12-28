@@ -149,10 +149,6 @@ public:
     }
     void stopUnneededAudioReader() {
         if (!audioOnlyReader || state.recordRequested || shiftBuffer || pendingShiftStart || aacProbeStage != AACProbeStage::None || !reader) return;
-        if (parsingAudio) {
-            const quint64 current = receptionGeneration;
-            QTimer::singleShot(0, this, [this, current] { if (current == receptionGeneration) stopUnneededAudioReader(); }); return;
-        }
         abortReply(reader);
         parser.reset();
         endHistoryReception();
@@ -504,7 +500,6 @@ public:
         for (int i = 0; i < 8 && reply->bytesAvailable() > 0; ++i) {
             bool bufferRejected = false;
             QString probeError;
-            parsingAudio = true;
             parser->feed(reply->read(32768), [this, &bufferRejected, &probeError](const QByteArray &audio) {
                 recorder.audio(audio);
                 const QDateTime now = QDateTime::currentDateTimeUtc();
@@ -512,7 +507,6 @@ public:
                 if (aacProbeStage != AACProbeStage::None) probeError = collectAACProbe(audio, now);
                 else if (shiftBuffer && state.timeshiftEnabled && !shiftBuffer->append(audio, now)) bufferRejected = true;
             }, [this](const QString &title) { receiveTitle(title); });
-            parsingAudio = false;
             // Die Parser-Callbacks dürfen den laufenden Parser nicht freigeben.
             if (current != receptionGeneration || reply != reader) return;
             if (!probeError.isEmpty()) failAACProbe(std::move(probeError));
@@ -989,6 +983,9 @@ public:
     }
     void startExport() {
         if (shutDown || exporter || jobs.isEmpty()) return;
+#ifdef Q_OS_WIN
+        if (exportFlush) return;
+#endif
         exportJob = jobs.dequeue();
         exportCanceled = false;
         exportSource = std::make_unique<ExportSource>();
@@ -1055,6 +1052,34 @@ public:
     void finishExport(bool ok, QString error) {
         if (!exporter) return;
         exporter->disconnect(this); exporter->deleteLater(); exporter = nullptr;
+#ifdef Q_OS_WIN
+        if (ok && !exportCanceled) {
+            auto staging = Ntfs::Directory::open(exportDirectory->path().toStdWString());
+            auto file = staging.openFile(QFileInfo(exportTemporaryPath).fileName().toStdWString(),
+                                         GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ, OPEN_EXISTING);
+            if (file && Ntfs::stamp(file.get()).size > 0) {
+                exportStaging = std::move(staging);
+                exportFile = std::move(file);
+                exportFlush = QThread::create([this, handle = exportFile.get()] {
+                    exportFlushed = FlushFileBuffers(handle);
+                });
+                connect(exportFlush, &QThread::finished, this, [this] {
+                    exportFlush->wait();
+                    exportFlush->deleteLater();
+                    exportFlush = nullptr;
+                    completeExport(exportFlushed, exportFlushed ? QString() :
+                        germanOrEnglish("Exportdatei konnte nicht vollständig gespeichert werden",
+                                        "Export file could not be fully written to disk"));
+                });
+                exportFlush->start();
+                return;
+            }
+            ok = false;
+        }
+#endif
+        completeExport(ok, std::move(error));
+    }
+    void completeExport(bool ok, QString error) {
         if (exportCanceled) { ok = false; error = germanOrEnglish("Export abgebrochen", "Export canceled"); }
         if (ok) {
             QString validationError;
@@ -1064,15 +1089,8 @@ public:
         }
         if (ok) {
 #ifdef Q_OS_WIN
-            // FFmpeg schreibt bereits auf das Zielvolume. Eine zweite Kopie
-            // würde Empfang und Stop auf dem Medien-Thread blockieren.
-            const auto staging = Ntfs::Directory::open(exportDirectory->path().toStdWString());
-            const auto file = staging.openFile(QFileInfo(exportTemporaryPath).fileName().toStdWString(),
-                                               GENERIC_READ | DELETE, FILE_SHARE_READ, OPEN_EXISTING);
-            const auto &target = exportSource->destination;
             const auto name = QFileInfo(exportJob.output).fileName().toStdWString();
-            const int result = file && Ntfs::stamp(file.get()).size > 0
-                && Ntfs::publishFrom(file.get(), staging, target, name) ? 0 : -1;
+            const int result = Ntfs::publishFrom(exportFile.get(), exportStaging, exportSource->destination, name) ? 0 : -1;
 #else
             const QByteArray source = QFile::encodeName(exportTemporaryPath), target = QFile::encodeName(exportJob.output);
             // Ein fertiger Export erscheint atomar. Selbst ein zwischenzeitlich angelegtes Ziel bleibt erhalten.
@@ -1084,6 +1102,10 @@ public:
 #endif
             if (result != 0) { ok = false; error = germanOrEnglish("Exportziel existiert bereits oder kann nicht geschrieben werden; keine Datei wurde überschrieben", "Export destination already exists or cannot be written; no file was overwritten"); }
         }
+#ifdef Q_OS_WIN
+        exportFile.reset();
+        exportStaging = {};
+#endif
         exportDirectory.reset(); exportSource.reset(); exportTemporaryPath.clear();
         if (!ok && error.isEmpty()) error = germanOrEnglish("FFmpeg-Export fehlgeschlagen", "FFmpeg export failed") + ": " + QString::fromUtf8(exportError).left(2048);
         reportExport(exportJob.id, ok ? exportJob.output : QString(), error);
@@ -1093,6 +1115,9 @@ public:
     void cancelExport(QString id) {
         for (qsizetype i = jobs.size() - 1; i >= 0; --i) if (jobs[i].id == id) { jobs.removeAt(i); reportExport(id, {}, germanOrEnglish("Export abgebrochen", "Export canceled")); }
         if (exporter && exportJob.id == id) { exportCanceled = true; exporter->kill(); }
+#ifdef Q_OS_WIN
+        if (exportFlush && exportJob.id == id) exportCanceled = true;
+#endif
     }
     void teardown() {
         if (shutDown)
@@ -1117,6 +1142,17 @@ public:
             exporter = nullptr;
             reportExport(exportJob.id, {}, germanOrEnglish("Export abgebrochen", "Export canceled"));
         }
+#ifdef Q_OS_WIN
+        if (exportFlush) {
+            exportFlush->disconnect(this);
+            exportFlush->wait();
+            delete exportFlush;
+            exportFlush = nullptr;
+            exportFile.reset();
+            exportStaging = {};
+            reportExport(exportJob.id, {}, germanOrEnglish("Export abgebrochen", "Export canceled"));
+        }
+#endif
         exportDirectory.reset();
         exportSource.reset();
 
@@ -1145,7 +1181,6 @@ private:
     bool stationPreview = false;
     int effectiveVolume = 70;
     bool audioOnlyReader = false;
-    bool parsingAudio = false;
     QString recordOverride;
     std::unique_ptr<MediaPrivate::ICYParser> parser;
     std::unique_ptr<MediaPrivate::TimeshiftBuffer> shiftBuffer;
@@ -1180,6 +1215,12 @@ private:
     std::unique_ptr<QTemporaryDir> exportDirectory;
     std::unique_ptr<ExportSource> exportSource;
     QString exportTemporaryPath;
+#ifdef Q_OS_WIN
+    QThread *exportFlush = nullptr;
+    Ntfs::Directory exportStaging;
+    Ntfs::Handle exportFile;
+    bool exportFlushed = false;
+#endif
 };
 }
 class MediaEngine::Impl {

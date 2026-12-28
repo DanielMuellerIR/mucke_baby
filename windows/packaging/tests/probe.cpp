@@ -30,8 +30,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const bool validate = count > 1 && std::wstring_view(args[1]) == L"--mucke-validate-start";
     const bool version = count == 2 && std::wstring_view(args[1]) == L"--version";
     const bool holdImage = count == 2 && std::wstring_view(args[1]) == L"--hold-mapped-image";
+    const bool find = count == 4 && std::wstring_view(args[1]) == L"find"
+        && std::wstring_view(args[2]) == L"--name" && std::wstring_view(args[3]) == L"--data-dir";
     LocalFree(args);
-    if (version) return 0;
+    if (version || find) return 0;
     if (holdImage) {
         std::ofstream(root / L"mapped-image-ready").put('*');
         for (int i = 0; i < 300 && !std::filesystem::exists(root / L"release-mapped-image"); ++i)

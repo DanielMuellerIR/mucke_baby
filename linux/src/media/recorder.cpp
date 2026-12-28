@@ -126,25 +126,29 @@ bool Recorder::storageReady() const {
 }
 QDateTime Recorder::now() const { return clock ? clock() : QDateTime::currentDateTimeUtc(); }
 void Recorder::initialize() {
-    if (storageReady()) return;
 #ifdef Q_OS_WIN
-    storage = std::make_unique<Storage>();
-    storage->directory = Ntfs::Directory::open(root.toStdWString(), true);
-    if (!storage->directory) {
-        message = germanOrEnglish("Für Aufnahmen ist ein sicherer lokaler NTFS-Musikordner erforderlich",
-                                  "Recording requires a safe local NTFS music directory");
-        return;
-    }
-    root = QDir::fromNativeSeparators(QString::fromStdWString(storage->directory.path()));
-    DWORD error = ERROR_SUCCESS;
-    storage->lock = storage->directory.openFile(L".mucke-recording.lock", GENERIC_READ, 0, OPEN_ALWAYS, &error);
-    if (!storage->lock) {
-        message = error == ERROR_SHARING_VIOLATION
-            ? germanOrEnglish("Aufnahmeordner wird bereits von einer anderen Instanz verwendet", "Recording directory is in use by another instance")
-            : germanOrEnglish("Aufnahmeordner kann nicht geschützt werden", "Cannot protect recording directory");
-        return;
+    if (storageReady()) {
+        if (!retryIndex) return;
+    } else {
+        storage = std::make_unique<Storage>();
+        storage->directory = Ntfs::Directory::open(root.toStdWString(), true);
+        if (!storage->directory) {
+            message = germanOrEnglish("Für Aufnahmen ist ein sicherer lokaler NTFS-Musikordner erforderlich",
+                                      "Recording requires a safe local NTFS music directory");
+            return;
+        }
+        root = QDir::fromNativeSeparators(QString::fromStdWString(storage->directory.path()));
+        DWORD error = ERROR_SUCCESS;
+        storage->lock = storage->directory.openFile(L".mucke-recording.lock", GENERIC_READ, 0, OPEN_ALWAYS, &error);
+        if (!storage->lock) {
+            message = error == ERROR_SHARING_VIOLATION
+                ? germanOrEnglish("Aufnahmeordner wird bereits von einer anderen Instanz verwendet", "Recording directory is in use by another instance")
+                : germanOrEnglish("Aufnahmeordner kann nicht geschützt werden", "Cannot protect recording directory");
+            return;
+        }
     }
 #else
+    if (storageReady()) return;
     if (!QDir().mkpath(root) || QFileInfo(root).isSymLink()) { message = germanOrEnglish("Aufnahmeordner nicht verfügbar", "Recording directory unavailable"); return; }
     rootFD = ::open(QFile::encodeName(root).constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (rootFD >= 0 && ::flock(rootFD, LOCK_EX | LOCK_NB) != 0) {
@@ -153,6 +157,7 @@ void Recorder::initialize() {
         return;
     }
 #endif
+    message.clear();
     indexReady = storageReady() && load();
     if (!indexReady) message = germanOrEnglish("Aufnahmeindex nicht verfügbar; vorhandene Audiodateien bleiben erhalten", "Recording index unavailable; existing audio was preserved");
 }
@@ -164,9 +169,10 @@ Recorder::~Recorder() {
 }
 bool Recorder::load() {
 #ifdef Q_OS_WIN
+    retryIndex = false;
     struct Generation {
         Ntfs::FileStamp stamp;
-        bool missing = false, audioUnavailable = false;
+        bool missing = false, temporarilyUnavailable = false;
         std::optional<IndexContents> contents;
     };
     const auto read = [this](std::wstring_view name) {
@@ -178,20 +184,23 @@ bool Recorder::load() {
         IndexContents decoded;
         if (result.stamp && decodeIndex(readIndex(file.get(), result.stamp), decoded))
             result.contents = std::move(decoded);
-        result.audioUnavailable = decoded.audioUnavailable;
+        result.temporarilyUnavailable = error == ERROR_SHARING_VIOLATION
+            || (result.contents && result.contents->audioUnavailable);
         return result;
     };
     auto current = read(indexName);
     auto previous = read(previousIndexName);
-    // Eine gesperrte Aufnahme macht den Index weder unvollständig noch defekt.
-    // Bis zum erneuten Laden dürfen beide Generationen nicht rotiert werden.
-    if (current.audioUnavailable || previous.audioUnavailable) return false;
+    // Geprüfte Einträge bleiben auch bei einer vorübergehenden Dateisperre
+    // lesbar. Keine Rotation, bis beide Generationen wieder prüfbar sind.
+    retryIndex = current.temporarilyUnavailable || previous.temporarilyUnavailable;
     auto &chosen = current.contents ? current.contents : previous.contents;
+    entries = chosen ? std::move(chosen->recordings) : QVector<Recording>{};
+    boundaries = chosen ? std::move(chosen->boundaries) : QVector<RecordingBoundary>{};
+    storage->identities = chosen ? std::move(chosen->identities) : decltype(storage->identities){};
     if (!chosen)
         return current.missing && previous.missing;
-    entries = std::move(chosen->recordings);
-    boundaries = std::move(chosen->boundaries);
-    storage->identities = std::move(chosen->identities);
+    if (retryIndex)
+        return false;
     storage->index = {current.contents ? current.stamp : Ntfs::FileStamp{},
                       previous.contents ? previous.stamp : Ntfs::FileStamp{}};
 
@@ -274,8 +283,10 @@ bool Recorder::decodeIndex(const QByteArray &contents, IndexContents &decoded) c
         if (!file && Ntfs::absent(openError)) continue;
         const auto info = Ntfs::stamp(file.get());
         if (!info) {
+            if (openError != ERROR_SHARING_VIOLATION)
+                return false;
             decoded.audioUnavailable = true;
-            return false;
+            continue;
         }
         if (fileIdentity(info) != storedIdentity)
             continue;
@@ -375,6 +386,16 @@ void Recorder::setEnabled(bool value) {
 }
 void Recorder::fail(QString reason) { finish(); message = reason; requested = false; if (changed) changed(); }
 void Recorder::checkDisk() {
+#ifdef Q_OS_WIN
+    if (retryIndex) {
+        initialize();
+        if (indexReady) {
+            if (message.isEmpty())
+                message = requested ? germanOrEnglish("Aufnahme bereit", "Recording idle") : germanOrEnglish("Aufnahme aus", "Recording off");
+        }
+        if (changed) changed();
+    }
+#endif
     if (!requested && !active()) return;
 #ifdef Q_OS_WIN
     std::uint64_t freeBytes = 0;
@@ -393,8 +414,9 @@ void Recorder::checkDisk() {
     sinceDiskCheck = 0;
 }
 bool Recorder::startFile(bool partialStart) {
-    checkDisk();
     if (!requested || !indexReady || !storageReady() || entries.size() >= 8192) return false;
+    checkDisk();
+    if (!requested) return false;
     Recording r; r.id = identifier(); r.station = station; r.sessionID = session; r.ext = extension; r.start = now().toUTC(); r.active = true;
     r.file = r.start.toString("yyyyMMdd'T'HHmmss'Z'") + "-" + r.id + "." + extension;
 #ifdef Q_OS_WIN
@@ -429,6 +451,10 @@ void Recorder::audio(const QByteArray &bytes) {
         const int complete = completeHeader(prefix, extension);
         if (complete == 0) return;
         initialAudio = false;
+        if (!indexReady && (extension == "ogg" || extension == "flac")) {
+            headerRequired = true;
+            prefix.clear();
+        }
         if (complete < 0) { headerRequired = true; message = germanOrEnglish("Ungültige Stream-Header", "Invalid stream codec headers"); prefix.clear(); if (changed) changed(); return; }
     }
     if (!requested || headerRequired || extension.isEmpty()) return;

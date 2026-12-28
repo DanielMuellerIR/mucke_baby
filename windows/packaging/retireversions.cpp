@@ -183,11 +183,10 @@ void retirePackage(const fs::path &versions, const fs::path &receipt, const std:
     }
     dispose(inventoryFile.get(), true);
 }
-}
 
-void retireVersions(const fs::path &root, const InstallState &state) {
-    const auto activeVersion = directoryVersion(state.active);
-    if (activeVersion.empty()) return;
+void cleanPackages(const fs::path &root, const InstallState *state) {
+    const auto activeVersion = state ? directoryVersion(state->active) : std::string_view{};
+    if (state && activeVersion.empty()) return;
     const auto &path = root.native();
     if (path.size() < 3 || path[1] != L':' || path[2] != L'\\') return;
     const fs::path absolute = L"\\\\?\\" + path;
@@ -218,9 +217,9 @@ void retireVersions(const fs::path &root, const InstallState &state) {
         const auto name = filename.substr(0, separator);
         const auto hash = filename.substr(separator + 1, 64);
         const auto version = directoryVersion(name);
-        if (filename[separator] != '-' || !validHash(hash) || version.empty()
-            || name == state.active || name == state.pending || name == state.trial
-            || !newerVersion(activeVersion, version)) continue;
+        if (filename[separator] != '-' || !validHash(hash) || version.empty()) continue;
+        if (state && (name == state->active || name == state->pending || name == state->trial
+                      || !newerVersion(activeVersion, version))) continue;
         try {
             retirePackage(versions, receipt, name, hash);
         } catch (const fs::filesystem_error &) {
@@ -228,6 +227,17 @@ void retireVersions(const fs::path &root, const InstallState &state) {
             // darstellen lassen. Das betroffene Paket bleibt liegen.
         }
     }
+}
+
+
+} // namespace
+
+void retireVersions(const fs::path &root, const InstallState &state) {
+    cleanPackages(root, &state);
+}
+
+void removePackages(const fs::path &root) {
+    cleanPackages(root, nullptr);
 }
 
 }

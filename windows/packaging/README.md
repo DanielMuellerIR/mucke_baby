@@ -28,10 +28,10 @@ und fremde Dateien bleiben erhalten. Wiederholt das Setup einen abgebrochenen
 Versuch, installiert es in einem frischen Ordner `versions\<Version>-retry-<n>`.
 Vorhandene Ordner bleiben bei der Installation unangetastet. Der Starter
 öffnet den im Zustand registrierten Ordner. Ein vorbereiteter, laufender
-oder älterer Stand kann nicht erneut installiert werden. Das Setup ersetzt
-den Starter atomar, wenn er frei ist. Bei laufender App schreibt der bisherige
-Starter den Installationszustand. Ein Helfer aus dem neuen Paket wartet auf
-das Ende des Starters und ersetzt ihn nur, wenn sein Paket noch aktuell ist.
+oder älterer Stand kann nicht erneut installiert werden. Das Setup registriert
+das neue Paket und ersetzt den freien Starter atomar unter derselben Sperre.
+Bei laufender App wartet ein Helfer auf das Ende des Starters und ersetzt ihn
+unter der Sperre, sofern sein Paket noch aktuell ist.
 Neue Starter müssen den bisherigen Installationszustand weiterhin lesen können.
 
 Das Setup schaltet B erst nach vollständiger Installation für den nächsten
@@ -46,7 +46,9 @@ auch nach Ablauf der Frist weder beendet noch durch eine zweite Version
 ergänzt. Dann greift der Rückfall beim nächsten regulären Start. Direktstarts
 der installierten App, etwa von der Taskleiste, verwenden ebenfalls den Starter.
 Fehlt beim ersten Start noch eine bestätigte Version, bleibt das einzige
-Paket für einen erneuten Versuch verfügbar. Eine Versionsabfrage oder
+Paket für einen erneuten Versuch verfügbar. Nach einem fehlgeschlagenen
+Erststart darf dasselbe Setup außerdem ein Ersatzpaket in einem neuen Ordner
+installieren. Eine Versionsabfrage oder
 ungültige Startparameter verbrauchen keinen Teststart.
 Gemeinsame Nutzerdaten werden nicht zurückgesetzt. Vor einem Release mit
 neuem Datenformat muss dessen Verträglichkeit mit der Vorversion geprüft
@@ -58,7 +60,9 @@ Er prüft die Inhalte und hält die Dateien während der Prüfung exklusiv geöf
 Belegte Pakete werden bei einem späteren regulären Start erneut geprüft.
 Vorbereitete und im Teststart befindliche Versionen bleiben verfügbar. Pakete
 ohne Inventar sowie Ordner mit zusätzlichen oder geänderten Dateien oder mit
-Verknüpfungen bleiben zur manuellen Prüfung liegen.
+Verknüpfungen bleiben zur manuellen Prüfung liegen. Dieselbe Inventarprüfung
+gilt bei der Deinstallation. Sie sperrt Starts und Starterwechsel und wartet
+auf laufende Starterhelfer, bevor sie Pakete entfernt.
 
 ## Windows-Release erstellen
 

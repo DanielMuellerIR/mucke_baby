@@ -627,6 +627,13 @@ bool LibraryStore::removeBookmark(QString id) {
     emit bookmarksChanged();
     return true;
 }
+bool LibraryStore::canClearHistory() const {
+#ifdef Q_OS_WIN
+    if (d->documents.value("history.json").previous)
+        return true;
+#endif
+    return !d->history.isEmpty();
+}
 bool LibraryStore::clearHistory() { return d->writeHistory({}, {}, Impl::HistoryWrite::Clear); }
 void LibraryStore::receiveTrack(Track t) {
     if (t.raw.trimmed().isEmpty() && !t.placeholder)

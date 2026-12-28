@@ -66,6 +66,11 @@ std::optional<InstallState> decodeState(std::string_view bytes) {
         *field = value;
         bytes.remove_prefix(separator + 1);
     }
+    // Zustände ohne fehlgeschlagenen Erststart bleiben auch für ältere Starter lesbar.
+    if (bytes == "first-trial-failed\n" && state.active.empty() && state.trial.empty() && !state.pending.empty()) {
+        state.firstTrialFailed = true;
+        bytes = {};
+    }
     if (!bytes.empty()
         || (!state.trial.empty() && !newerVersion(directoryVersion(state.trial), directoryVersion(state.active)))
         || (!state.pending.empty() && !canStage({state.active, {}, state.trial}, state.pending))) return std::nullopt;
@@ -73,7 +78,8 @@ std::optional<InstallState> decodeState(std::string_view bytes) {
 }
 
 std::string encodeState(const InstallState &state) {
-    return std::string(stateHeader) + state.active + '\n' + state.pending + '\n' + state.trial + '\n';
+    return std::string(stateHeader) + state.active + '\n' + state.pending + '\n' + state.trial + '\n'
+        + (state.firstTrialFailed ? "first-trial-failed\n" : "");
 }
 
 bool canStage(const InstallState &state, std::string_view directory) {
@@ -81,6 +87,8 @@ bool canStage(const InstallState &state, std::string_view directory) {
     if (version.empty()) return false;
     for (const auto *reference : {&state.active, &state.pending, &state.trial}) {
         if (reference->empty()) continue;
+        if (reference == &state.pending && state.firstTrialFailed
+            && version == directoryVersion(*reference) && directory != *reference) continue;
         const auto installed = directoryVersion(*reference);
         if (installed.empty() || !newerVersion(version, installed)) return false;
     }
@@ -90,12 +98,14 @@ bool canStage(const InstallState &state, std::string_view directory) {
 bool stage(InstallState &state, std::string_view directory) {
     if (!canStage(state, directory)) return false;
     state.pending = directory;
+    state.firstTrialFailed = false;
     return true;
 }
 
 std::string beginTrial(InstallState &state) {
     // Nach einem abgebrochenen Erststart existiert noch kein Rückfallziel.
     if (state.active.empty() && state.pending.empty()) return state.trial;
+    state.firstTrialFailed = false;
     state.trial = std::exchange(state.pending, {});
     return state.trial;
 }
@@ -103,7 +113,10 @@ std::string beginTrial(InstallState &state) {
 bool finishTrial(InstallState &state, std::string_view version, bool ready) {
     if (version.empty() || state.trial != version) return false;
     if (ready) state.active = state.trial;
-    else if (state.active.empty() && state.pending.empty()) state.pending = state.trial;
+    else if (state.active.empty() && state.pending.empty()) {
+        state.pending = state.trial;
+        state.firstTrialFailed = true;
+    }
     state.trial.clear();
     return true;
 }
