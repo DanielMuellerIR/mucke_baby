@@ -11,6 +11,7 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #ifndef PROBE_VERSION
 #error PROBE_VERSION fehlt.
@@ -26,6 +27,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int count = 0;
     auto **args = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!args) return 1;
+    const std::string_view restartArgument = Mucke::windowsUpdateRestartArgument;
+    if (count > 1 && std::wstring_view(args[1]) == std::wstring(restartArgument.begin(), restartArgument.end())) {
+        const std::vector<std::wstring> values(args + 2, args + count);
+        LocalFree(args);
+        return Mucke::runWindowsUpdateRestart(values);
+    }
     const bool raise = count == 2 && std::wstring_view(args[1]) == L"--mucke-raise-existing";
     const bool validate = count > 1 && std::wstring_view(args[1]) == L"--mucke-validate-start";
     const bool version = count == 2 && std::wstring_view(args[1]) == L"--version";
@@ -33,6 +40,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const bool find = count == 4 && std::wstring_view(args[1]) == L"find"
         && std::wstring_view(args[2]) == L"--name" && std::wstring_view(args[3]) == L"--data-dir";
     LocalFree(args);
+    if (version && std::filesystem::exists(root / L"restart-when-stopped"))
+        std::ofstream(root / L"restart-reached").put('*');
     if (version || find) return 0;
     if (holdImage) {
         std::ofstream(root / L"mapped-image-ready").put('*');
@@ -65,6 +74,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             Sleep(100);
         }
         CloseHandle(locked);
+        if (std::filesystem::exists(root / L"restart-when-stopped")
+            && !Mucke::scheduleWindowsUpdateRestart({L"--version"}))
+            return 1;
     } else {
         Sleep(1000);
     }

@@ -239,9 +239,12 @@ try {
     Wait-Until { (Installed-State)[1] -like '1.0.1*' } 'Neuer Testlauf A wurde nicht bestätigt.'
     Install-Probe $installerB
     Install-Probe $installerC
+    New-Item -ItemType File -Path (Join-Path $data 'restart-when-stopped') | Out-Null
     New-Item -ItemType File -Path (Join-Path $data 'stop-recording') | Out-Null
-    Require ($a.WaitForExit(15000)) 'A beendet sich im Test überlappender Starterwechsel nicht.'
-    Wait-Until { (Get-FileHash $installedLauncher).Hash -eq (Get-FileHash (Join-Path $root 'launcher-3.exe')).Hash } 'B hat den registrierten Starter C verdrängt.'
+    Require ($a.WaitForExit(15000) -and $a.ExitCode -eq 0) 'A konnte den Neustart nicht vorbereiten.'
+    Wait-Until { Test-Path -LiteralPath (Join-Path $data 'restart-reached') } 'Neustart erreichte den Starter nach dem Tausch nicht.'
+    Require ((Get-FileHash $installedLauncher).Hash -eq (Get-FileHash (Join-Path $root 'launcher-3.exe')).Hash) 'B hat den registrierten Starter C verdrängt.'
+    Wait-Until { !(Get-Process MuckeBabyLauncher -ErrorAction SilentlyContinue | Where-Object Path -eq $installedLauncher) } 'Der Neustartstarter wurde nicht beendet.'
     $result = Start-Process -FilePath $uninstaller -ArgumentList $flags -Wait -PassThru
     Require ($result.ExitCode -eq 0 -and !(Test-Path -LiteralPath $installedLauncher)) 'Deinstallation nach überlappendem Starterwechsel fehlgeschlagen.'
     Write-Output 'A/B-Paketwechsel, sichere Versionsbereinigung, laufende Aufnahme, Wiederholung, Zweitstart, Rückfall und Deinstallation erfolgreich.'

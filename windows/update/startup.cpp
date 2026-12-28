@@ -153,8 +153,17 @@ int runWindowsUpdateRestart(const std::vector<std::wstring> &arguments) {
     const auto root = launcher.parent_path();
     if (!WindowsInstall::waitForLauncher(root, true, 5000)) return 1;
     // Das Ende des Helfers allein bestätigt keinen erfolgreichen Tausch.
-    const auto maintenance = root / L"MuckePackageMaintenance.exe";
-    if (!startProcess(maintenance, {L"--refresh-launcher"}, nullptr, 0, true)) return 1;
+    {
+        // Auch bei Zeitüberschreitung muss die Deinstallation warten, bis der
+        // Wartungsprozess die ausführbare Datei und die Startsperre freigibt.
+        SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        auto rawLease = CreateFileW((root / L"mucke-launch.lock").c_str(), GENERIC_READ | GENERIC_WRITE,
+                                    0, &inherit, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (rawLease == INVALID_HANDLE_VALUE) return 1;
+        const Handle lease(rawLease, CloseHandle);
+        const auto maintenance = root / L"MuckePackageMaintenance.exe";
+        if (!startProcess(maintenance, {L"--refresh-launcher"}, &rawLease, 1, true)) return 1;
+    }
     return startProcess(launcher, std::vector<std::wstring>(arguments.begin() + 2, arguments.end())) ? 0 : 1;
 }
 
